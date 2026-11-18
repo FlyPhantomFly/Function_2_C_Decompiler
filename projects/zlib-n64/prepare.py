@@ -11,6 +11,7 @@ import io
 import pathlib
 import re
 import tarfile
+import time
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -25,9 +26,14 @@ def fetch() -> pathlib.Path:
     out = HERE / "original"
     if (out / "zlib.h").exists():
         return out
-    data = urllib.request.urlopen(URL, timeout=60).read()
-    if hashlib.sha256(data).hexdigest() != SHA256:
-        raise SystemExit("checksum mismatch: refusing to use this archive")
+    for attempt in range(3):  # zlib.net has briefly served a different archive; retry before refusing it
+        data = urllib.request.urlopen(URL, timeout=60).read()
+        if hashlib.sha256(data).hexdigest() == SHA256:
+            break
+        print(f"attempt {attempt + 1}: checksum mismatch, retrying")
+        time.sleep(10)
+    else:
+        raise SystemExit("checksum mismatch after 3 attempts: refusing to use this archive")
     out.mkdir(exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         for m in tar.getmembers():

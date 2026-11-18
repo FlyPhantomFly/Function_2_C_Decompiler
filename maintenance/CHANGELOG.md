@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.1] - 2026-11-17
+
+**Fix, CI.** The sandbox job's tests run again, and the nightly stops failing when zlib.net serves a damaged archive once.
+
+- **The problem.** Two of the nightly run's four jobs were red on 2026-11-17. The `sandbox` job had been failing since its first scheduled run: it still named `tests/test_http.py`, which 0.10.25 deleted with the hosted-network layer, so pytest exited 4 ("file or directory not found") before any test ran, and `continue-on-error` kept the run green while the job never tested the sandbox. The `toolchains` job failed for the first time: at 11:46 UTC, `projects/zlib-n64/prepare.py` downloaded the zlib 1.1.4 archive from zlib.net and its sha256 did not match the pin; the same URL matched it again hours later, so the server had briefly served something else.
+- **The sandbox job** now runs `maintenance/tests/test_maint_sandbox.py tests/test_network.py`, the files that exist. The deleted file had no replacement (the server it tested is gone too).
+- **prepare.py retries** a checksum mismatch three times with a pause between attempts before it still refuses the archive: the pin is what protects the build, the retry only absorbs a server blip. Verified locally: three attempts against a pin that cannot match end in "checksum mismatch after 3 attempts", and the real download matches and regenerates `units/` byte for byte.
+- Verified: the sandbox job's own command on a bare clone: **38 passed**, and `maintenance/tests/test_maint_ci_workflow.py` passes (6).
+- Nothing for users to do.
+
 ## [0.12.0] - 2026-10-26
 
 **0.12.0 lets N64 code grow (experimental), installs without a clone, and lets installed apps be told about releases.** It collects 0.11.1 to 0.11.6, which are the history below.

@@ -83,7 +83,7 @@ jobs:
         run: bwrap --ro-bind / / --unshare-all --die-with-parent -- true
       - run: uv sync --locked
       - name: Sandbox tests, and the tests that compile agent code inside the sandbox
-        run: uv run --locked pytest -q -rsfE maintenance/tests/test_maint_sandbox.py tests/test_network.py tests/test_http.py
+        run: uv run --locked pytest -q -rsfE maintenance/tests/test_maint_sandbox.py tests/test_network.py
 
   toolchains:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
