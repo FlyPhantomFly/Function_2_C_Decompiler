@@ -4,7 +4,7 @@ name: CI
 #   checks     every push and pull request. The same commands as maintenance/CLAUDE.md, on a bare machine: no period
 #              compilers, so tests that need them skip (with their reason, in the job summary) and the rest must pass.
 #   sandbox    every push and pull request. Installs bubblewrap and runs the sandbox tests and the tests that compile
-#              agent code inside it. continue-on-error until it has run once on a GitHub runner (see the comment there).
+#              agent code inside it. Verified green on a runner; a broken sandbox fails the build.
 #   toolchains nightly and on demand. Installs the free compilers and runs the whole suite.
 #   toolchain-urls  nightly and on demand. Checks every pinned compiler download still exists (HEAD), so a dead link is
 #              found by us and not by a user. `--verify` (downloads everything, hundreds of MB) is run by hand.
@@ -69,9 +69,8 @@ jobs:
   sandbox:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Unverified on a GitHub runner: whether it lets bubblewrap create namespaces even with the sysctl below. The first
-    # run decides. If it is green, delete the next line so a broken sandbox fails the build.
-    continue-on-error: true
+    # Verified green on a GitHub runner (2026-11-17, run 44221655576): bubblewrap creates namespaces after the sysctl,
+    # and the sandbox tests pass. A broken sandbox now fails the build.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,9 +111,8 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Unverified on a GitHub runner: some hosts (developer.arm.com, Debian's salsa) may answer a build server differently
-    # from a browser. The first scheduled run decides. If it is green, delete the next line so a dead link fails the build.
-    continue-on-error: true
+    # Verified green on a GitHub runner (every nightly since 2026-11-10): the pinned hosts answer HEAD the same as a
+    # browser. A dead link now fails the build.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

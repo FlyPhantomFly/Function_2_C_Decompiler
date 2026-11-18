@@ -13,6 +13,18 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.2] - 2026-11-17
+
+**Fix, CI.** The sandbox and toolchain-urls jobs now fail the build when they break, and the switched-off Windows installers no longer carry upstream's code.
+
+- **The safety shields came off.** `sandbox` and `toolchain-urls` kept `continue-on-error: true` until they had run once on a GitHub runner. Both have: the sandbox tests passed on the 0.12.1 push (run 44221655576) and the URL check has passed every nightly since 2026-11-10. Their comment blocks said to delete the line when green; it is deleted, so a broken sandbox or a dead compiler link now fails the build like anything else. `test_maint_ci_workflow.py` passes (6).
+- **`install.ps1` and `dev.ps1` are now refusals only.** They were upstream's Windows installers with this fork's refusal `throw` on top: everything after the throw was upstream's runnable code, pointing at upstream's repository and website, served from this fork's own URLs. A user who deleted one line would have run it. Both files are now the refusal and the WSL 2 instructions, with no upstream code or URLs behind it; the installer tests (`refuse_before_they_download_anything`, and on CI `really_stop_when_run`) still pass.
+- **docker-compose.yml's** `DECOMP_SOURCE: branch:main` comment said "this fork has no published release" — releases exist since 0.11.0. The Docker route stays on the branch on purpose (a test pins it); the comment now says that.
+- **Found and fixed while reviewing: no stale references to upstream's repository remain in anything served or run.** The remaining `i12bp8/decomp.wtf` strings are exactly the credit links, metadata and protection patterns the naming and attribution tests require.
+- **Local, not the repository:** the machine's own `python3` (a hand-built 3.12 without the `lzma` module) broke test collection with 26 import errors; the suite runs on uv's managed CPython. `junit.xml` (which the documented test command writes) is now gitignored, and the website migration plan was started as a local gitignored file (`WEBSITE_MIGRATION_PLAN.md`).
+- Verified: the checks job's commands on this machine: **734 passed, 169 skipped, 0 failed** (bare machine: no period compilers), the wheel builds and checks clean (127 files), and the maintenance tests pass from an unpacked copy with no `.git`: **612 passed, 28 skipped**.
+- Nothing for users to do.
+
 ## [0.12.1] - 2026-11-17
 
 **Fix, CI.** The sandbox job's tests run again, and the nightly stops failing when zlib.net serves a damaged archive once.

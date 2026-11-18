@@ -14,6 +14,7 @@ decompnet.db*
 projects/*/target/*.o
 export/
 .pytest_cache/
+junit.xml
 
 # Website tooling and release artifacts (wheels are published to decomp.wtf/dl/, not kept in git)
 .wrangler/
@@ -24,3 +25,6 @@ projects/zlib-n64/original/
 # The retired hosted network's server scripts (kept locally only)
 deploy/
 scripts/
+
+# Local planning notes (kept out of the repository)
+/WEBSITE_MIGRATION_PLAN.md
