@@ -15,8 +15,14 @@ import time
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-URL = "https://zlib.net/fossils/zlib-1.1.4.tar.gz"
-SHA256 = "9e3e973174f9910fd51539ef9ce94c86a3943d4f897fab8e9adf4b19e6a8291e"
+# Each source is pinned independently: the same zlib 1.1.4 source, packaged differently. zlib.net is the
+# canonical fossil; the GitHub tag archive is a stable fallback when zlib.net serves a damaged file.
+SOURCES = [
+    ("https://zlib.net/fossils/zlib-1.1.4.tar.gz",
+     "9e3e973174f9910fd51539ef9ce94c86a3943d4f897fab8e9adf4b19e6a8291e"),
+    ("https://github.com/madler/zlib/archive/refs/tags/v1.1.4.tar.gz",
+     "5bac3572a0c8f7f03e49e69cbebf6e204b923e88cac977a9dfba5bfab0764081"),
+]
 CORE = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "infblock.c", "infcodes.c", "inffast.c", "inflate.c",
         "inftrees.c", "infutil.c", "trees.c", "uncompr.c", "zutil.c"]
 # zlib has two different `struct internal_state`s (compression vs decompression) and per-file macros and
@@ -26,14 +32,7 @@ def fetch() -> pathlib.Path:
     out = HERE / "original"
     if (out / "zlib.h").exists():
         return out
-    for attempt in range(3):  # zlib.net has briefly served a different archive; retry before refusing it
-        data = urllib.request.urlopen(URL, timeout=60).read()
-        if hashlib.sha256(data).hexdigest() == SHA256:
-            break
-        print(f"attempt {attempt + 1}: checksum mismatch, retrying")
-        time.sleep(10)
-    else:
-        raise SystemExit("checksum mismatch after 3 attempts: refusing to use this archive")
+    data = _download()
     out.mkdir(exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         for m in tar.getmembers():
@@ -41,6 +40,26 @@ def fetch() -> pathlib.Path:
             if m.isfile() and (name.endswith((".c", ".h")) or name == "README"):
                 (out / name).write_bytes(tar.extractfile(m).read())
     return out
+
+
+def _download() -> bytes:
+    # Try every pinned source, with retries: zlib.net has served damaged archives for minutes at a time.
+    last = "no sources"
+    for url, sha256 in SOURCES:
+        for attempt in range(4):
+            try:
+                data = urllib.request.urlopen(url, timeout=60).read()
+            except Exception as e:
+                last = f"{url}: {e}"
+                print(f"attempt {attempt + 1}: {last}")
+            else:
+                if hashlib.sha256(data).hexdigest() == sha256:
+                    return data
+                last = f"{url}: checksum mismatch"
+                print(f"attempt {attempt + 1}: {last}")
+            if attempt < 3:
+                time.sleep(10 * (attempt + 1))
+    raise SystemExit(f"could not fetch a verified zlib 1.1.4 archive after trying every source: {last}")
 
 
 def strip_comments(text: str) -> str:

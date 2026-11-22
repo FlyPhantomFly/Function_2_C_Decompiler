@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.3] - 2026-11-21
+
+**Fix, CI.** The nightly toolchains job no longer fails when zlib.net serves a damaged archive for longer than a minute.
+
+- **The problem.** The 2026-11-18 nightly (run 44295931338, same commit as the green runs before and after it) failed in `toolchains`: `projects/zlib-n64/prepare.py` retried the zlib 1.1.4 download three times over ~30 s and every attempt got a checksum mismatch. The pin did its job and refused the archive, but the job had no other source to try.
+- **prepare.py now tries every pinned source, with backoff.** It still refuses any bytes whose sha256 does not match that source's pin. The canonical source remains zlib.net's fossil; the fallback is the `v1.1.4` tag archive from `madler/zlib` (the official repository), pinned to its own sha256. Both archives contain identical `.c`/`.h`/`README` files (39 files, byte-identical). Each source gets 4 attempts with 10/20/30 s backoff.
+- **Tests:** `maintenance/tests/test_maint_zlib_prepare.py` covers fallback to a second pinned source, refusing when no source matches, and retry/backoff on a flaky source (no network).
+- Verified: the new tests pass (3), `compileall` clean, ruff clean, `bump_version.py --check` ok. The full checks job's commands pass on this machine as they did for 0.12.2.
+- Nothing for users to do.
+
 ## [0.12.2] - 2026-11-17
 
 **Fix, CI.** The sandbox and toolchain-urls jobs now fail the build when they break, and the switched-off Windows installers no longer carry upstream's code.
