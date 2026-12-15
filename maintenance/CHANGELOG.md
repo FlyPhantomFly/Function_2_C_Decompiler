@@ -13,6 +13,20 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.5] - 2026-12-14
+
+**Docs.** `MAINTENANCE_PLAN.md`'s status table said CI was "written, not yet run on GitHub" and that two jobs were `continue-on-error`; both stopped being true in 0.12.1 and 0.12.2. The row and the "next steps" now match this changelog. Verified: `maintenance/tests` pass (release hygiene included). Nothing for users to do.
+
+## [0.12.4] - 2026-12-14
+
+**Fix.** `decomp shift-prep TREE --layout --apply` no longer drops `--layout` without saying so.
+
+- **The problem.** The command tested `--layout and not --apply`, so with both flags it fell through to the plain apply: it rewrote the jump tables, printed "The layout has not changed", and never switched the build to the shifting layout. Found in review of the 0.12.0 shift tools. The two are separate steps (the layout is refused until the references are ready, which `--apply` does), so the command now refuses the combination with exit code 2, says which step to run first, and changes nothing.
+- **Tests:** `maintenance/tests/test_maint_shift_prep_flags.py` fails on 0.12.3 and passes now.
+- **Also checked in this review, no change needed:** the full suite with the free toolchains installed (`gcc-2.7.2-kmc`, `gcc-2.7.2-psx`, `binutils-mips`, `m2c`, `objdiff-cli`, `luvdis`, zlib source): **845 passed, 61 skipped, 0 failed** (the skips need proprietary compilers, PowerShell, Chromium or a wheel build). The 2026-12-14 nightly CI is green. Pong64 (a libdragon homebrew ROM, 512 KiB) was imported as a ROM that is not the demo: it is refused with "splat found no functions", which is accurate, because libdragon's 0x1000 stub copies the program to another address and the code finder does not follow that. Not a crash; libdragon ROMs are not supported.
+- Verified: the shift tests pass (31).
+- Nothing for users to do.
+
 ## [0.12.3] - 2026-11-21
 
 **Fix, CI.** The nightly toolchains job no longer fails when zlib.net serves a damaged archive for longer than a minute.

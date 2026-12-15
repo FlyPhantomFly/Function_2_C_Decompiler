@@ -383,11 +383,14 @@ def shift_prep_cmd(args) -> int:
     """`decomp shift-prep TREE`: make an exported N64 tree's jump tables and function pointers symbolic, without changing what it builds. Previews unless --apply."""
     from ..rom import shiftaudit, shiftprep
 
+    if args.layout and args.apply:  # two separate steps: --apply first, then --layout once the references are ready
+        print("error: --layout and --apply are separate steps: run `shift-prep --apply` first, then `shift-prep --layout`", file=sys.stderr)
+        return 2
     tree = Path(args.tree).expanduser()
     if not (tree / "build.json").exists() and (tree / "source" / "build.json").exists():
         tree = tree / "source"
     try:
-        if args.layout and not args.apply:
+        if args.layout:
             done = shiftprep.enable_layout(tree)
             print(f"The layout is now a shifting one ({', '.join(done['changed']) or 'nothing needed changing'}). The old build.py, if it was replaced, is kept as build.py.before-shift.")
             print("Now run `python build.py` in the tree: a tree you have not changed must still say `identical`; after you grow some code it says what moved and fixes the header checksums.")
