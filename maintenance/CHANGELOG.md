@@ -13,6 +13,14 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.9] - 2026-12-14
+
+**Refactor, no behavior change.** The fork engine's helpers that need nothing from the engine moved out of `forkengine.py` (2,398 lines) into `forkhelpers.py` (269): the tree lock (`_TreeLock`), the objdiff scoring functions, and the text and source readers (`_strip_comments`, `_headers_defining`, `_type_blocks`, `_with_includes`, `_renamed_note` and the rest, with the regular expressions they use). They were cut and pasted, not edited; `forkengine.py` imports every one of them under its old name, so nothing that imports them changes. The first of the refactors the plan listed (it said: only with the tests green first, and they were).
+
+- **Not done:** the class `ForkEngine` itself (about 1,870 lines) and `engine.py` (1,762) are untouched; splitting them means moving methods that share state, which is a bigger step than this one.
+- **Verified:** the full suite before and after the move gives the same result, 864 passed, 58 skipped, 0 failed; ruff (CI's selection plus `F401,F811,F821` on the two files) is clean.
+- Nothing for users to do.
+
 ## [0.12.8] - 2026-12-14
 
 **Fix, and the first `decomp run` with a real agent.** An export no longer breaks when a function's matched source defines more than one function.
