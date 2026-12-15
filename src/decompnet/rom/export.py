@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import HOME_URL, toolchains
+from .. import HOME_URL, elfobj, toolchains
 from ..limits import capped
 from . import match
 from .symbols import AUTO_NAME
@@ -157,6 +157,11 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
         compiled = net._compile(proj, hdr, row["matched_source"])
         if not compiled.ok:
             as_fallback.append((f["name"], "doesn't compile any more"))
+            f["kind"] = "asm"
+            continue
+        others = [n for n in elfobj.list_functions(compiled.obj) if n != row["name"]]
+        if others:  # one object per function, placed at that function's address: a source that defines more would overlap whatever follows
+            as_fallback.append((f["name"], f"its source also defines {', '.join(others[:3])}{' and more' if len(others) > 3 else ''}: one function per file is exported"))
             f["kind"] = "asm"
             continue
         linked = match.link(compiled.obj, row["name"], net._rom_target(row), net.symbols(proj["id"]), net.reader(proj))

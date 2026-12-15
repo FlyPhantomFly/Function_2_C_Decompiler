@@ -13,6 +13,17 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.8] - 2026-12-14
+
+**Fix, and the first `decomp run` with a real agent.** An export no longer breaks when a function's matched source defines more than one function.
+
+- **The run.** `decomp run demo-quest-64 --agent claude --count 1 --until 5% --until-budget 3` (Claude Code 2.1.347, on the demo ROM, in a scratch home on its own port): it stopped at the target with **7 of 95 functions matched, $0.14 spent**, and the matched count in the database agrees. This is the check the plan listed as not done since 0.10.52. One run on a small ROM: it shows the loop works end to end, not how well it does on anything else.
+- **What it found.** The agent had put several functions in each file it submitted (four in `func_800006A8.c`). The export wrote that whole source for every function it matched, so the function's object held four functions, did not fit its slot, and `build.py` stopped with "cannot move location counter backwards". The export now compiles the matched source, and if it defines any function besides the one it is for, keeps that function as assembly and lists the reason in the export's fallback list and docs. The ROM then rebuilds identical.
+- **What it costs.** The C is not exported for those functions: after the fix the agent's run exports **0 of 96 in C** (7 matched, all in the database and judged exact; none in the tree as C). Exporting a multi-function source once, and placing each of its functions, is not done.
+- **Tests:** `test_maint_export_multi.py` fails on 0.12.7 and passes now.
+- Verified: the full suite with the free toolchains installed: 864 passed, 58 skipped, 0 failed; the run's project exports and `build.py` says `identical`.
+- Nothing for users to do.
+
 ## [0.12.7] - 2026-12-14
 
 **Fix, experimental N64 shifting.** The shifting layout now works on a real game: goose64 (831 functions) rebuilds identical in it, and growing a function by 16 bytes gives a ROM that the independent checker fully explains. 0.12.6 left this open ("`--layout` is blocked").
