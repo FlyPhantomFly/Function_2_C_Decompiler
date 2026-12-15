@@ -122,6 +122,7 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
                          encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise ExportError("splat failed:\n" + (res.stdout + res.stderr)[-1500:])
+    escape_header_strings(out / "asm" / "header.s")
     for generated in (out / "src").glob("*.c"):
         generated.unlink()  # splat's INCLUDE_ASM files: this tree builds one object per function instead
     for ld in out.glob("*.ld"):
@@ -242,6 +243,8 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
             for m in re.finditer(r"^\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)\s*;", p.read_text(encoding="utf-8"), re.M):
                 if m.group(1) not in defined:
                     absolute.setdefault(m.group(1), int(m.group(2), 16))
+    for f in functions:
+        absolute.update(unlisted_targets((out / f["asm"]).read_text(errors="replace", encoding="utf-8"), defined | set(absolute)))
     fn_json = []
     for f in functions:
         entry = {"name": f["name"], "seg": f["seg"], "vram": f["vram"], "rom": f["rom"], "asm": f["asm"]}
@@ -337,3 +340,28 @@ share it.{chr(10) + chr(10) + '## Notes' + notes if notes else ''}
 - Shared types and prototypes go in `include/common.h`. Never edit `baserom*`, `asm/` or the addresses in
   `game.ld` to force a match.
 """, encoding="utf-8")
+
+
+_ASCII_LINE = re.compile(r'^(\s*\.ascii\s+")(.*)("\s*(?:/\*.*)?)$')
+_UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+
+
+def escape_header_strings(path: Path) -> None:
+    """splat writes the header's text fields into `.ascii "..."` as the raw bytes. A ROM whose internal name is empty (all zero bytes) or has bytes that are not printable ASCII then makes
+    asm/header.s something the assembler refuses ("unrecognized opcode"), so the export could not rebuild the game. Escape those bytes as octal: the same bytes, assembled the same."""
+    if not path.exists():
+        return
+    lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    for i, line in enumerate(lines):
+        if m := _ASCII_LINE.match(line):
+            lines[i] = m.group(1) + _UNPRINTABLE.sub(lambda c: f"\\{ord(c.group()) & 0xFF:03o}", m.group(2)) + m.group(3)
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def unlisted_targets(asm: str, known: set[str]) -> dict[str, int]:
+    """Jumps and calls to an automatically named address (`func_8400103C`) that nobody defined: splat's auto lists miss some, for example from data it read as code. The name spells the address."""
+    found = {}
+    for m in re.finditer(r"\b(?:jal|j)\s+(\w+)\s*$", asm, re.M):
+        if m.group(1) not in known and (auto := AUTO_NAME.match(m.group(1))):
+            found[m.group(1)] = int(auto.group(1), 16)
+    return found

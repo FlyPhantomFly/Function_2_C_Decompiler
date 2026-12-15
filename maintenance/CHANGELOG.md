@@ -13,6 +13,19 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.6] - 2026-12-14
+
+**Fix.** A real game's export now rebuilds the ROM byte for byte: goose64 (an open-source libultra homebrew game, 1 MiB, 831 functions) failed at three places the demo ROM never reaches. Found by importing a ROM that is not the demo, which the plan listed as never done.
+
+- **An empty internal name broke `asm/header.s`.** splat writes the header's text fields as raw bytes into `.ascii "..."`; a ROM whose name is all zero bytes (or has bytes above 0x7E) gave the assembler a line it refused ("unrecognized opcode"), so the export failed its own rebuild check. They are now escaped as octal (the same bytes). `escape_header_strings` in `rom/export.py`.
+- **A segment named with digits only broke the linker script.** splat names a raw segment after its ROM offset; `0x46880` has no hex letter, so `46880_ROM_START = ...` is a syntax error in ld. The segment symbols are now written quoted (both layouts), which ld accepts and which keeps the exact names.
+- **Two kinds of undefined reference at link time.** A branch to a `.L` label that another function defines (splat cut one routine in two) pointed at a label local to the other function's object: `build.py` now gives those labels their addresses in the linker script, as it already did for jump-table labels. A `j`/`jal` to an automatically named address that splat's auto list missed (here `func_84001064`, from data read as code) is now defined from the address its name spells (`unlisted_targets`).
+- **Tests:** `test_maint_export_header.py` (2) and `test_maint_export_linker.py` (3); each fails on 0.12.5 and passes now. The goose64 ROM itself is not in the repository, so the end-to-end check is by hand: import, export, `build.py` says `identical: ... (0 of 831 functions in C)`.
+- **Shift tools on a real game, first results (goose64):** `shift-audit` runs and finds 285 jump-table entries (181 with no label at the target), 135 labels are inserted by `shift-prep --apply`, and the tree **still rebuilds identical**. `--layout` is then refused, correctly by its rules, because the audit counts 5 `lui $reg, 0x8000` as pinned addresses. They are the KSEG0 base constant in libultra boot routines, not addresses in the program, so this is a false positive of the audit (it does not follow how the register is used); not changed here. So the shifting layout itself is still **not** verified on a real game.
+- **Not supported, found the same way:** libdragon homebrew (Pong64) is refused at import with "splat found no functions": its 0x1000 stub copies the program somewhere else.
+- Verified: the full suite on this machine with the free toolchains installed 854 passed, 58 skipped, 0 failed.
+- Nothing for users to do. Exports made before 0.12.6 of a game that hit these cases failed with an error; re-export.
+
 ## [0.12.5] - 2026-12-14
 
 **Docs.** `MAINTENANCE_PLAN.md`'s status table said CI was "written, not yet run on GitHub" and that two jobs were `continue-on-error`; both stopped being true in 0.12.1 and 0.12.2. The row and the "next steps" now match this changelog. Verified: `maintenance/tests` pass (release hygiene included). Nothing for users to do.

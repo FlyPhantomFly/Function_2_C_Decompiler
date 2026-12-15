@@ -4,7 +4,7 @@ Companion to `ARCHITECTURE.md`. Ordered by risk first, then value. Each item has
 
 **What is done, and in which version, is recorded in `CHANGELOG.md`; that file is authoritative.** This document says what to do and why.
 
-## Status as of 0.12.0
+## Status as of 0.12.6
 
 | Item | State | Version | What is left |
 | --- | --- | --- | --- |
@@ -14,14 +14,12 @@ Companion to `ARCHITECTURE.md`. Ordered by risk first, then value. Each item has
 | 1.3 license | done | 0.10.14 | No separate `NOTICE` file; the README credits upstream. |
 | 1.4 sandbox | done | 0.10.11 | A `bwrap` that is installed but cannot create a namespace fails each compile with its own error; not probed in advance. |
 | 1.5 `mcp` bound, lock in CI | done | 0.10.12, .13 | |
-| 1.6 CI | **written, not yet run on GitHub** | 0.10.13, .18 | Push, enable Actions, read the first runs. The `sandbox` and `toolchain-urls` jobs are `continue-on-error` until then. The plan's "green badge" is not met yet; ruff covers serious errors only (428 style findings remain). |
+| 1.6 CI | done | 0.10.13, .18, 0.12.1 to .3 | Runs on GitHub (push, pull request and a nightly; the nightly has been green since 2026-12-10). The `sandbox` and `toolchain-urls` jobs fail the build since 0.12.2. Ruff covers serious errors only (428 style findings remain). |
 | 1.7 toolchain URL check | done | 0.10.18 | Run it where the four blocked hosts resolve. Does not cover `m2c` (git revision). |
 | Phase 2 | **started** | 0.10.20 to .31 | Done: the matching-integrity tests (invariant 1 is now guarded), which found and fixed two real defects in the core (a hash that was not an identity, an x86 crash); the **legacy hosted-network layer, deleted** (the website, the coordinator server, signup, donated compute, the `decompnet` CLI); and `luvdis_run.py`, which now refuses a luvdis it was not written for (0.10.27); and the `except Exception` audit, with a test that keeps any broad handler from hiding a bug (0.10.29); and schema versioning with a migration test from a real 0.10.6 database (0.10.31). **Open:** refactors (only if you want them); the hash-only mode, which is left in place and recorded as no longer functional (owner's decision, 0.10.33), so there is nothing to decide there. Invariants 2 to 6 have only upstream's tests. Windows/WSL is frozen: the Windows installer refuses (0.10.15). |
 | Phases 3 and 4 | not started | | |
 
-**Your next steps:** (1) push this work to `main` (the updater compares against that branch; until then the app is rightly
-"ahead"); (2) enable Actions and watch the first runs; (3) `sudo apt install bubblewrap`, run
-`maintenance/baseline/setup-test-env.sh`, then the suite, on the Parrot box.
+**Your next steps:** (1) pick the platform or feature you want next (Open decision 3); (2) a run of `decomp run` with a real agent matching functions on the demo ROM, which no test has done; (3) the shift tools on a real game: goose64 exports, preps and rebuilds identical (0.12.6), but `--layout` is blocked by 5 `lui $reg, 0x8000` the audit wrongly counts as pinned (the KSEG0 base constant); teach the audit that, then try a growth test on it. libdragon homebrew is refused at import (its 0x1000 stub relocates the program).
 
 ## Phase 0: Baseline (day 1, on your Parrot box)
 
