@@ -25,11 +25,14 @@ RAM_LO, RAM_HI = 0x80000000, 0x80800000
 HI_LO, HI_HI = 0x8000, 0x807F
 COMMENT = re.compile(r"/\*.*?\*/")
 ROM_VRAM = re.compile(r"/\*\s*[0-9A-Fa-f]+\s+([0-9A-Fa-f]{8})\s+[0-9A-Fa-f]{8}\s*\*/")
-LUI = re.compile(r"\blui\s+\$\w+\s*,\s*(\S+)\s*$")
+LUI = re.compile(r"\blui\s+(\$\w+)\s*,\s*(\S+)\s*$")
+IMMEDIATE_USE = re.compile(r"^(?:addiu|addi|ori|lb|lbu|lh|lhu|lw|lwu|ld|lwc1|ldc1|sb|sh|sw|sd|swc1|sdc1)\s+(?:\$\w+\s*,\s*)?(?:(\$\w+)\s*,\s*(-?(?:0[xX][0-9A-Fa-f]+|\d+))|(-?(?:0[xX][0-9A-Fa-f]+|\d+))\((\$\w+)\))$")
+LOOKAHEAD = 12
 CALL = re.compile(r"\b(jal|j)\s+(\S+)\s*$")
 WORD = re.compile(r"^\s*\.word\s+(.+?)\s*$")
 NUMBER = re.compile(r"^(0[xX][0-9A-Fa-f]+|\d+)$")
 SYMBOL = re.compile(r"^[A-Za-z_.][\w.]*$")
+BRANCH_LABEL = re.compile(r"(?<![\w.])\.L([0-9A-Fa-f]{8})\b(?!\s*:)")  # `.L80051804` as an operand (not its definition)
 PINNED_LABEL = re.compile(r"^\.L[0-9A-Fa-f]{8}$")  # a local label named for its address: the generated linker script defines it as that absolute number
 DLABEL = re.compile(r"^\s*(?:dlabel|glabel)\s+(\S+)")
 KINDS = ("jump-table entry", "function pointer", "data pointer", "bss pointer", "outside the image")
@@ -47,6 +50,23 @@ def _plain(line: str) -> str:
 
 def _number(text: str) -> int:
     return int(text, 16) if text.lower().startswith("0x") else int(text)
+
+
+def _used_with_an_offset(lines: list[str], at: int, reg: str) -> bool:
+    """Whether the register a `lui` loaded is used, within the next few instructions, with a non-zero immediate (`addiu`, `ori`, a load or a store): that is how the low half of an address is added.
+    `lui 0x8000` followed only by `addu`, `or`, `sltu` or a cache operation at offset 0 is the constant 0x80000000. Stops where something else overwrites the register."""
+    for line in lines[at + 1:at + 1 + LOOKAHEAD]:
+        m = IMMEDIATE_USE.match(line)
+        if m:
+            base, imm = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+            if base == reg and _number(imm.lstrip("-")) != 0:
+                return True
+        mnemonic, _, operands = line.partition(" ")
+        first = operands.split(",")[0].strip()
+        writes = not mnemonic.startswith(("s", "b", "j", "cache", "mt")) or mnemonic in ("slt", "sltu", "slti", "sltiu", "sll", "srl", "sra", "subu", "sub")
+        if writes and first == reg:
+            return False
+    return False
 
 
 def audit(tree: Path) -> dict:
@@ -75,8 +95,9 @@ def audit(tree: Path) -> dict:
         bounds += [p["vram"] for p in (seg or {}).get("pieces", []) if p["vram"] > f["vram"]]
         ends.append(min(bounds))
 
-    code = dict.fromkeys(("symbolic_hi", "hardcoded_hi", "symbolic_calls", "hardcoded_calls", "symbolic_jumps", "hardcoded_jumps"), 0)
+    code = dict.fromkeys(("symbolic_hi", "hardcoded_hi", "base_constants", "symbolic_calls", "hardcoded_calls", "symbolic_jumps", "hardcoded_jumps", "cross_function_branches"), 0)
     function_text: dict[str, str] = {}
+    cross: list[tuple[dict, int, int, str]] = []
     unreadable = 0
     for f in funcs:
         try:
@@ -85,14 +106,22 @@ def audit(tree: Path) -> dict:
             unreadable += 1
             continue
         function_text[f["name"]] = text
-        for raw in text.splitlines():
-            line = _plain(raw)
+        plain = [_plain(raw) for raw in text.splitlines()]
+        local = {int(x, 16) for x in re.findall(r"^\s*\.L([0-9A-Fa-f]{8})\s*:", text, re.M)}
+        for n, line in enumerate(plain, 1):  # a branch to a label another function defines (one routine that splat cut in two)
+            for lm in BRANCH_LABEL.finditer(line):
+                if int(lm.group(1), 16) not in local:
+                    cross.append((f, n, int(lm.group(1), 16), lm.group(0)))
+        for at, line in enumerate(plain):
             if m := LUI.search(line):
-                operand = m.group(1)
+                operand = m.group(2)
                 if operand.startswith("%hi("):
                     code["symbolic_hi"] += 1
                 elif NUMBER.match(operand) and HI_LO <= _number(operand) <= HI_HI:
-                    code["hardcoded_hi"] += 1
+                    if _number(operand) == HI_LO and not _used_with_an_offset(plain, at, m.group(1)):
+                        code["base_constants"] += 1  # 0x80000000 itself, used as a plain register value (cache loops, comparisons): the start of KSEG0, not an address in the program
+                    else:
+                        code["hardcoded_hi"] += 1
             elif m := CALL.search(line):
                 op, target = m.groups()
                 kind = "calls" if op == "jal" else "jumps"
@@ -133,8 +162,13 @@ def audit(tree: Path) -> dict:
                 return "bss pointer", f"{addr:#010x}", None
         return "outside the image", f"{addr:#010x}", None
 
-    data = {"symbolic_words": 0, "pinned_labels": 0, "absolute_words": 0, "other_expressions": 0, "kinds": {}, "jump_table_entries_without_a_label": 0}
     findings = []
+    for f, n, addr, text in cross:
+        where, target, _ = locate(addr)
+        if where == "jump-table entry":  # it is inside a function: a label in the middle of another one
+            code["cross_function_branches"] += 1
+            findings.append({"file": f["asm"], "line": n, "value": addr, "kind": "cross-function branch", "target": target, "label_at_target": True, "text": text, "function": target.split("+")[0]})
+    data = {"symbolic_words": 0, "pinned_labels": 0, "absolute_words": 0, "other_expressions": 0, "kinds": {}, "jump_table_entries_without_a_label": 0}
     for path, lines in texts.items():
         rel = path.relative_to(tree).as_posix()
         for n, raw in enumerate(lines, 1):
@@ -168,6 +202,8 @@ def audit(tree: Path) -> dict:
         blockers.append(f"{code['hardcoded_hi']} `lui` instructions load an absolute address as a number, not as %hi(symbol), so they keep pointing at the old place")
     if code["hardcoded_calls"] or code["hardcoded_jumps"]:
         blockers.append(f"{code['hardcoded_calls'] + code['hardcoded_jumps']} `jal`/`j` instructions go to an absolute number, not to a symbol")
+    if code["cross_function_branches"]:
+        blockers.append(f"{code['cross_function_branches']} branches go to a `.L` label that another function defines, which the generated build pins to an absolute number")
     inside = data["absolute_words"] - data["kinds"].get("outside the image", 0)
     if inside:
         detail = ", ".join(f"{n} {PLURAL[k]}" for k, n in data["kinds"].items() if k != "outside the image")
@@ -193,6 +229,7 @@ def render(report: dict, limit: int = 10) -> str:
     lines = [f"Shiftable audit of {report['tree']} ({report['platform']}, {report['functions']} functions)", "",
              "Code (what the linker can already move, and what it cannot)",
              f"  {c['symbolic_hi']:>5}  address loads use %hi(symbol)", f"  {c['hardcoded_hi']:>5}  address loads use an absolute number            {ok(c['hardcoded_hi'])}",
+             *([f"  {c['base_constants']:>5}  `lui 0x8000` used as the constant 0x80000000 (the start of KSEG0), not as an address in the program"] if c["base_constants"] else []),
              f"  {c['symbolic_calls']:>5}  calls (jal) and {c['symbolic_jumps']} jumps (j) use a symbol",
              f"  {c['hardcoded_calls'] + c['hardcoded_jumps']:>5}  calls or jumps use an absolute number              {ok(c['hardcoded_calls'] + c['hardcoded_jumps'])}", "",
              "Data", f"  {d['symbolic_words']:>5}  words use a symbol", f"  {d['pinned_labels']:>5}  words use a local label (`.L<address>`) that the build pins to its address   {ok(d['pinned_labels'])}",

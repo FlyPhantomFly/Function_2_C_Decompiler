@@ -13,6 +13,19 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.7] - 2026-12-14
+
+**Fix, experimental N64 shifting.** The shifting layout now works on a real game: goose64 (831 functions) rebuilds identical in it, and growing a function by 16 bytes gives a ROM that the independent checker fully explains. 0.12.6 left this open ("`--layout` is blocked").
+
+- **The audit no longer counts the constant 0x80000000 as an address.** `lui $reg, 0x8000` is an address only when its low half is added (`addiu`, `ori`, a load or store with a non-zero immediate, before the register is overwritten). libultra's cache-initialisation loops use it as a plain value (`addu`, `or`, `sltu`, `cache` at offset 0). Those are reported on their own line (`base_constants`, 5 on goose64) and no longer block. Any other top half is pinned as before.
+- **Branches into another function are a blocker, and `shift-prep` fixes them.** Where splat cut one routine in two, a branch goes to a `.L` label that the other function defines. The fixed layout gives such labels absolute addresses; the shifting layout did not, so `--layout` was accepted and the build then failed at link time with undefined references. The audit now counts them (`cross_function_branches`) and refuses the layout; `shift-prep --apply` gives the target a global `jtgt_` label and rewrites the branch. It now rewrites the words before inserting labels, because both can be in one file.
+- **The test checker learned local labels.** `check_moved_rom` could not resolve `%hi/%lo(.L...)` (a local label has no ELF symbol); it now takes the label's original address plus how far its function moved. Without that the checker reported two correct words as wrong, which was the checker's gap, not the build's.
+- **goose64, by hand:** export, `shift-prep --apply` (140 labels, 290 words), rebuild: identical; `--layout`, rebuild: identical; 4 nops added to a function in the middle: ROM 1,052,696 bytes against 1,052,680, header checksums recomputed, checker: **0 unexplained** words. The ROM is not in the repository, so this is not in CI.
+- **Still not verified:** a game with overlays, compression, a global pointer, pointers into data or bss (goose64 has none of the ones that block), and anything but the CIC-6102 family. The README keeps saying experimental.
+- **Tests:** `test_maint_shift_audit_base.py` (6), `test_maint_shift_cross_branch.py` (3); each fails on 0.12.6.
+- Verified: the full suite on this machine with the free toolchains installed: 863 passed, 58 skipped, 0 failed.
+- Nothing for users to do. A tree prepared before 0.12.7 that has cross-function branches needs `shift-prep --apply` run again.
+
 ## [0.12.6] - 2026-12-14
 
 **Fix.** A real game's export now rebuilds the ROM byte for byte: goose64 (an open-source libultra homebrew game, 1 MiB, 831 functions) failed at three places the demo ROM never reaches. Found by importing a ROM that is not the demo, which the plan listed as never done.

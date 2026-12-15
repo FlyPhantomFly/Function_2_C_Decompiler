@@ -4,7 +4,7 @@ Companion to `ARCHITECTURE.md`. Ordered by risk first, then value. Each item has
 
 **What is done, and in which version, is recorded in `CHANGELOG.md`; that file is authoritative.** This document says what to do and why.
 
-## Status as of 0.12.6
+## Status as of 0.12.7
 
 | Item | State | Version | What is left |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Companion to `ARCHITECTURE.md`. Ordered by risk first, then value. Each item has
 | Phase 2 | **started** | 0.10.20 to .31 | Done: the matching-integrity tests (invariant 1 is now guarded), which found and fixed two real defects in the core (a hash that was not an identity, an x86 crash); the **legacy hosted-network layer, deleted** (the website, the coordinator server, signup, donated compute, the `decompnet` CLI); and `luvdis_run.py`, which now refuses a luvdis it was not written for (0.10.27); and the `except Exception` audit, with a test that keeps any broad handler from hiding a bug (0.10.29); and schema versioning with a migration test from a real 0.10.6 database (0.10.31). **Open:** refactors (only if you want them); the hash-only mode, which is left in place and recorded as no longer functional (owner's decision, 0.10.33), so there is nothing to decide there. Invariants 2 to 6 have only upstream's tests. Windows/WSL is frozen: the Windows installer refuses (0.10.15). |
 | Phases 3 and 4 | not started | | |
 
-**Your next steps:** (1) pick the platform or feature you want next (Open decision 3); (2) a run of `decomp run` with a real agent matching functions on the demo ROM, which no test has done; (3) the shift tools on a real game: goose64 exports, preps and rebuilds identical (0.12.6), but `--layout` is blocked by 5 `lui $reg, 0x8000` the audit wrongly counts as pinned (the KSEG0 base constant); teach the audit that, then try a growth test on it. libdragon homebrew is refused at import (its 0x1000 stub relocates the program).
+**Your next steps:** (1) pick the platform or feature you want next (Open decision 3); (2) a run of `decomp run` with a real agent matching functions on the demo ROM, which no test has done; (3) the shift tools on a second real game: goose64 now exports, preps, switches layout, rebuilds identical and grows with every changed word explained (0.12.7). Not yet seen: overlays, compression, a global pointer, pointers into data or bss, other boot chips. libdragon homebrew is refused at import (its 0x1000 stub relocates the program).
 
 ## Phase 0: Baseline (day 1, on your Parrot box)
 

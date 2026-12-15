@@ -107,8 +107,10 @@ def check_moved_rom(root: Path, old: bytes, new: bytes) -> list[str]:
             if mnem in ("jal", "j") and re.fullmatch(r"\.L[0-9A-Fa-f]{8}|[A-Za-z_]\w*", ops):
                 target = int(ops[2:], 16) + delta if ops.startswith(".L") else syms.get(ops)
                 want = None if target is None else (w & 0xFC000000) | ((target >> 2) & 0x3FFFFFF)
-            elif (h := HILO.search(ops)) and h.group(2) in syms:
-                addr = syms[h.group(2)] + (int(h.group(3), 0) if h.group(3) else 0)
+            elif (h := HILO.search(ops)) and (h.group(2) in syms or re.fullmatch(r"\.L[0-9A-Fa-f]{8}", h.group(2))):
+                # a local label has no ELF symbol: it is somewhere in this very function (a table of its own, or the exception handler's), so it moved as far as the function did
+                base = syms[h.group(2)] if h.group(2) in syms else int(h.group(2)[2:], 16) + delta
+                addr = base + (int(h.group(3), 0) if h.group(3) else 0)
                 want = (w & 0xFFFF0000) | (((addr + 0x8000) >> 16) & 0xFFFF if h.group(1) == "hi" else addr & 0xFFFF)
             else:
                 want = w  # not a reference: it must be exactly what it was

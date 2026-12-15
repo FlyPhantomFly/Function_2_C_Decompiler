@@ -23,7 +23,7 @@ from . import shiftaudit
 LABEL = "jtgt_{:08X}"
 VRAM_IN_COMMENT = re.compile(r"/\*\s*[0-9A-Fa-f]+\s+([0-9A-Fa-f]{8})\s+[0-9A-Fa-f]{8}\s*\*/")
 MANIFEST = "shift-prep.json"
-HANDLED = ("jump-table entry", "function pointer", "pinned label")
+HANDLED = ("jump-table entry", "function pointer", "pinned label", "cross-function branch")
 
 
 def prepare(tree: Path, apply: bool = False) -> dict:
@@ -73,23 +73,23 @@ def prepare(tree: Path, apply: bool = False) -> dict:
     if not apply or not (labels or words):
         return plan
 
-    by_function: dict[str, list[dict]] = {}
-    for entry in labels.values():
-        by_function.setdefault(entry["function"], []).append(entry)
-    for function, entries in by_function.items():
-        lines = texts[function]
-        for entry in sorted(entries, key=lambda e: e["index"], reverse=True):  # from the bottom up, so the indices stay right
-            lines[entry["index"]:entry["index"]] = [f".globl {entry['name']}", f"{entry['name']}:"]
-        (tree / asm_of[function]).write_text("\n".join(lines), encoding="utf-8")
     by_file: dict[str, list[dict]] = {}
     for w in words:
         by_file.setdefault(w["file"], []).append(w)
-    for rel, edits in by_file.items():
+    for rel, edits in by_file.items():  # the words first: they never change a file's line count, so the labels' positions stay right
         lines = (tree / rel).read_text(encoding="utf-8").split("\n")
         for w in edits:
             head, sep, tail = lines[w["line"] - 1].rpartition("*/")  # replace in the code, never in the listing comment
             lines[w["line"] - 1] = head + sep + tail.replace(w["was"], w["now"], 1)
         (tree / rel).write_text("\n".join(lines), encoding="utf-8")
+    by_function: dict[str, list[dict]] = {}
+    for entry in labels.values():
+        by_function.setdefault(entry["function"], []).append(entry)
+    for function, entries in by_function.items():
+        lines = (tree / asm_of[function]).read_text(encoding="utf-8").split("\n")  # read again: a branch in this very file may just have been rewritten
+        for entry in sorted(entries, key=lambda e: e["index"], reverse=True):  # from the bottom up, so the indices stay right
+            lines[entry["index"]:entry["index"]] = [f".globl {entry['name']}", f"{entry['name']}:"]
+        (tree / asm_of[function]).write_text("\n".join(lines), encoding="utf-8")
     manifest_path = tree / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"version": 1, "labels": [], "words": []}
     manifest["labels"] += plan["labels"]
