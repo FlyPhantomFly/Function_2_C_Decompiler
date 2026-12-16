@@ -1,5 +1,5 @@
 """A matched source that defines several functions (the first real `decomp run` with a Claude Code agent produced four in one file) made the exported tree unbuildable: the whole source was written
-for the function, its object was bigger than the function's slot, and the linker stopped with "cannot move location counter backwards". Such a function now stays assembly, with the reason listed."""
+for the function, its object was bigger than the function's slot, and the linker stopped with "cannot move location counter backwards". Such a function is now exported with only its own definition (the others are dropped from its file); if that doesn't compile or match it stays assembly, with the reason listed."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ void *func_800006A8(s32 a, s32 b) {
 """
 
 
-def test_a_matched_source_with_other_functions_in_it_is_exported_as_assembly_and_the_tree_still_builds_identical(tmp_path):
+def test_a_matched_source_with_other_functions_in_it_is_exported_as_c_alone_and_the_tree_still_builds_identical(tmp_path):
     from decompnet.app.engine import RomNetwork
 
     home = tmp_path / "home"
@@ -39,6 +39,20 @@ def test_a_matched_source_with_other_functions_in_it_is_exported_as_assembly_and
     with net.store.tx() as db:
         db.execute("UPDATE functions SET status='matched', matched_source=?, best_score=0 WHERE vram=?", (SOURCE, 0x800006A8))
     result = net.export_rom(slug, log=lambda *_: None)
-    assert any(name == "func_800006A8" and "func_800006F8" in why for name, why in result["fallback"]), result["fallback"]
+    assert not [name for name, _ in result["fallback"] if name == "func_800006A8"], result["fallback"]
+    written = (home / slug / "source" / "src").glob("**/func_800006A8.c")
+    text = next(written).read_text(encoding="utf-8")
+    assert "func_800006A8(s32 a, s32 b)" in text and "func_800006F8(void)" not in text, text
     done = subprocess.run([sys.executable, "build.py"], cwd=home / slug / "source", capture_output=True, text=True, timeout=600)
-    assert done.returncode == 0 and "identical: " in done.stdout and "(0 of " in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "identical: " in done.stdout and "(1 of " in done.stdout, done.stdout + done.stderr
+
+
+def test_only_function_keeps_everything_but_the_other_definitions():
+    from decompnet.rom.export import only_function
+
+    src = '#include "x.h"\nstruct S { int a; };\nstatic int t[2] = {1, 2};\nint a(void) { return "}"; }\nint b(void) { /* } */ return 1; }\nint c(int (*f)(int)) { return f(1); }\n'
+    out = only_function(src, "b")
+    assert '#include "x.h"' in out and "struct S { int a; };" in out and "static int t[2] = {1, 2};" in out
+    assert "int b(void) { /* } */ return 1; }" in out
+    assert "int a(void)" not in out and "int c(" not in out
+    assert only_function(src, "c").count("return f(1)") == 1 and "int b(" not in only_function(src, "c")

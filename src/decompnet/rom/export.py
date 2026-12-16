@@ -159,11 +159,17 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
             as_fallback.append((f["name"], "doesn't compile any more"))
             f["kind"] = "asm"
             continue
+        source = row["matched_source"]
         others = [n for n in elfobj.list_functions(compiled.obj) if n != row["name"]]
         if others:  # one object per function, placed at that function's address: a source that defines more would overlap whatever follows
-            as_fallback.append((f["name"], f"its source also defines {', '.join(others[:3])}{' and more' if len(others) > 3 else ''}: one function per file is exported"))
-            f["kind"] = "asm"
-            continue
+            alone = only_function(source, row["name"])  # so keep this function and what it needs, and drop the other definitions
+            again = net._compile(proj, hdr, alone) if alone != source else None
+            if again is not None and again.ok and not [n for n in elfobj.list_functions(again.obj) if n != row["name"]]:
+                source, compiled = alone, again  # whether it still matches is decided by the link below, as for every function
+            else:
+                as_fallback.append((f["name"], f"its source also defines {', '.join(others[:3])}{' and more' if len(others) > 3 else ''}: one function per file is exported"))
+                f["kind"] = "asm"
+                continue
         linked = match.link(compiled.obj, row["name"], net._rom_target(row), net.symbols(proj["id"]), net.reader(proj))
         if not linked.exact:
             as_fallback.append((f["name"], "no longer matches"))
@@ -183,7 +189,7 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
         src = out / "src" / f["seg"] / f"{f['name']}.c"
         src.parent.mkdir(parents=True, exist_ok=True)
         include = "common.h" if not unit else f"common_{unit}.h"
-        src.write_text(f'#include "{include}"\n\n{row["matched_source"].strip()}\n', encoding="utf-8")
+        src.write_text(f'#include "{include}"\n\n{source.strip()}\n', encoding="utf-8")
         f["kind"] = "c"
         f["src"] = src.relative_to(out).as_posix()
         f["obj"] = f"build/src/{f['seg']}/{f['name']}.o"
@@ -370,3 +376,60 @@ def unlisted_targets(asm: str, known: set[str]) -> dict[str, int]:
         if m.group(1) not in known and (auto := AUTO_NAME.match(m.group(1))):
             found[m.group(1)] = int(auto.group(1), 16)
     return found
+
+
+def only_function(source: str, keep: str) -> str:
+    """`source` without the definitions of functions other than `keep` (prototypes, types, data and preprocessor lines stay)."""
+    masked = list(source)  # same length as the source, with comments and literals blanked, so braces in them don't count
+    i, n = 0, len(source)
+    while i < n:
+        two = source[i:i + 2]
+        if two == "/*":
+            j = source.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+        elif two == "//":
+            j = source.find("\n", i)
+            j = n if j < 0 else j
+        elif source[i] in "\"'":
+            j = i + 1
+            while j < n and source[j] != source[i] and source[j] != "\n":
+                j += 2 if source[j] == "\\" else 1
+            j = min(j + 1, n)
+        else:
+            i += 1
+            continue
+        for k in range(i, j):
+            if masked[k] != "\n":
+                masked[k] = " "
+        i = j
+    text = "".join(masked)
+    out, start, depth, i = [], 0, 0, 0
+    while i < n:
+        c = text[i]
+        if depth == 0 and not text[start:i].strip() and c == "#":  # a preprocessor line (with its continuations) is its own piece
+            j = i
+            while j < n and (text[j] != "\n" or text[j - 1] == "\\"):
+                j += 1
+            out.append(source[start:j])
+            start = i = j
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                head = text[start:text.index("{", start)]
+                if head.rstrip().endswith(")") and "=" not in head:  # a function definition, not a struct or an initialiser
+                    name = re.findall(r"(\w+)\s*\(", head)
+                    if name and name[0] != keep:
+                        start = i + 1
+                        i += 1
+                        continue
+                out.append(source[start:i + 1])
+                start = i + 1
+        elif c == ";" and depth == 0:
+            out.append(source[start:i + 1])
+            start = i + 1
+        i += 1
+    out.append(source[start:])
+    return "".join(out)
