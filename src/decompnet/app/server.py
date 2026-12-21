@@ -1052,12 +1052,18 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
         return (updates.enabled() and settings.data.get("check_updates", True) is not False
                 and os.environ.get("DECOMP_UPDATES") != "off")
 
+    stop_updates = threading.Event()
+
     def watch_updates() -> None:
-        """Check now and then; with "install updates automatically" on, install one while no helper is working."""
-        time.sleep(20)
+        """Check now and then; with "install updates automatically" on, install one while no helper is working.
+        The waits are a stoppable event, not sleep: a watcher that outlived the app would keep looping inside a
+        test that has replaced the clock, and drive that test's run."""
+        if stop_updates.wait(20):
+            return
         while True:
             if not checking():
-                time.sleep(300)
+                if stop_updates.wait(300):
+                    return
                 continue
             try:
                 st = updater.status()
@@ -1066,7 +1072,8 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
                     updater.apply()
             except (ValueError, OSError):
                 pass
-            time.sleep(300)
+            if stop_updates.wait(300):
+                return
 
     @mcp.custom_route("/api/backup", methods=["POST"])
     async def api_backup(request: Request) -> Response:
@@ -1331,11 +1338,14 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
         manager.stop()
         manager.on_stop()
     updater = updates.Updater(before_restart, port, secret)
-    threading.Thread(target=watch_updates, daemon=True, name="updates").start()
+    updates_watcher = threading.Thread(target=watch_updates, daemon=True, name="updates")
+    updates_watcher.start()
     auto.start()
     prior_stop = manager.on_stop
 
     def stop_everything() -> None:
+        stop_updates.set()  # the update watcher goes first: one left running would keep looping inside a later test
+        updates_watcher.join(timeout=5)
         run_ctl.shutdown()  # flush every running run as interrupted, so it can be resumed
         prior_stop()
         auto.stop()

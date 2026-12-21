@@ -7,6 +7,7 @@ the app flushes a run so it can be resumed, and that the command says the right 
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -180,6 +181,17 @@ def test_the_start_button_still_works_the_way_it_did(app, monkeypatch):
         manager.on_stop()
 
 
+def test_the_update_watcher_does_not_outlive_the_app(app, monkeypatch):
+    """`build` starts a thread that checks for updates every few minutes. When the app stops, it must be stopped too:
+    one left running would outlive its test and keep looping inside a later one (that is how the runs tests once failed).
+    Upstream's own tests leave their apps' watchers running forever, so only the watcher this app started is judged."""
+    before = {id(t) for t in threading.enumerate() if t.name == "updates"}
+    _, manager, _ = serve(*app, monkeypatch)
+    manager.on_stop()  # stop_everything joins the watcher: when this returns, the thread is gone
+    alive = {id(t) for t in threading.enumerate() if t.name == "updates" and t.is_alive()}
+    assert alive <= before, f"{len(alive - before)} update watcher(s) this app started are still running"
+
+
 # ---- the command ---------------------------------------------------------------------------------------------------------------------------------------
 
 
@@ -208,6 +220,7 @@ def cmd(tmp_path, monkeypatch, capsys):
     fake = Agents()
     ctl = runs.RunController(net, fake.launch, fake.halt, fake.active, poll=3600)
     world = {"matched": 0, "per_sleep": 1, "steps": [], "spend_per_sleep": 0.0, "interrupt_at": None, "agents_stop_at": None, "sleeps": 0}
+    real_sleep = time.sleep  # captured before the patch below replaces it module-wide
 
     def api(path, body=None):
         try:
@@ -226,6 +239,9 @@ def cmd(tmp_path, monkeypatch, capsys):
         raise AssertionError(path)
 
     def sleep(seconds):
+        if threading.current_thread() is not threading.main_thread():
+            return real_sleep(seconds)  # a background thread must never drive this test's clock: a watcher an
+                                            # earlier test left behind would otherwise match this test's functions
         world["sleeps"] += 1
         if world["interrupt_at"] and world["sleeps"] >= world["interrupt_at"]:
             raise KeyboardInterrupt
@@ -257,6 +273,19 @@ def test_it_follows_a_run_to_the_percentage_and_says_what_it_reached(cmd):
     assert code == 0
     assert "Running game until 40% (4 of 10 functions)" in out and "4 of 10 matched (40%)" in out and "reached 40%: 4 of 10 functions matched" in out
     assert cmd[1].started == [{"kind": "claude", "count": 2}]
+
+
+def test_a_background_thread_sleeping_cannot_drive_a_run_it_does_not_own(cmd):
+    """A watcher left behind by an earlier test calls time.sleep while this test runs. The clock it finds belongs to
+    the thread that owns the run: the leaked thread's sleeps are real, and nothing in this run's database moves."""
+    _, _, world, net, _, _ = cmd
+    thread = threading.Thread(target=lambda: [time.sleep(0.02) for _ in range(5)], daemon=True)
+    thread.start()
+    thread.join(timeout=5)
+    code, out, _ = run_cli(cmd, "game", "--until", "20", "--agent", "claude")
+    assert code == 0
+    assert net.store.one("SELECT COUNT(*) AS n FROM functions WHERE status='matched'")["n"] == 2  # exactly the run's own two
+    assert world["sleeps"] == 2  # and its clock ticked only for the run itself
 
 
 def test_the_progress_is_printed_when_it_changes_not_at_every_look(cmd):
