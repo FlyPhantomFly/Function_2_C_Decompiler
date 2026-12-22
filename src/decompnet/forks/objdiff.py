@@ -106,8 +106,12 @@ class FunctionDiff:
 
 
 def _sym(obj: dict | None, name: str) -> dict | None:
+    """The symbol `name` an object defines. objdiff lists undefined extern references too, under the same name
+    and function kind but with no size or code: a call to a function the object doesn't define is not its
+    implementation."""
     for s in (obj or {}).get("symbols", []):
-        if s.get("name") == name:
+        if s.get("name") == name and (s.get("kind") != "SYMBOL_FUNCTION" or int(s.get("size") or 0) > 0
+                                      or s.get("instructions")):
             return s
     return None
 
@@ -162,6 +166,10 @@ def diff(target: Path | None, base: Path | None, symbol: str | None, cwd: Path, 
     if left is None and symbol is not None:
         raise ObjdiffError(f"{symbol} isn't in the target object")
     left = left or {}
+    # An extern reference has the same name but no implementation. Its target's unpaired instructions have no
+    # diff markers either: treating those as equal makes unwritten functions read 100%.
+    if right is not None and (right.get("kind") != "SYMBOL_FUNCTION" or not right.get("instructions")):
+        right = None
     lrows = left.get("instructions", [])
     rrows = right.get("instructions", []) if right else []
     rows = []
@@ -174,9 +182,11 @@ def diff(target: Path | None, base: Path | None, symbol: str | None, cwd: Path, 
     if symbol is None:
         right = None
     if right is not None and pct is None:
-        pct = 100.0 if all(m == " " for m, _, _ in rows) else 0.0
-    built = {s.get("name") for s in (data.get("right") or {}).get("symbols", [])}
-    funcs = [s for s in (data.get("left") or {}).get("symbols", []) if s.get("kind") == "SYMBOL_FUNCTION"]
+        pct = 100.0 if lrows and len(lrows) == len(rrows) and all(m == " " for m, _, _ in rows) else 0.0
+    built = {s.get("name") for s in (data.get("right") or {}).get("symbols", [])
+             if s.get("kind") == "SYMBOL_FUNCTION" and s.get("instructions")}
+    funcs = [s for s in (data.get("left") or {}).get("symbols", [])
+             if s.get("kind") == "SYMBOL_FUNCTION" and s.get("instructions")]
     scores = {s["name"]: (float(s["match_percent"]) if s.get("match_percent") is not None and s["name"] in built else None)
               for s in funcs}
     order = [s["name"] for s in sorted(funcs, key=lambda s: int(s.get("address") or 0))]
@@ -184,7 +194,8 @@ def diff(target: Path | None, base: Path | None, symbol: str | None, cwd: Path, 
                        if r.get("instruction") and r["instruction"].get("formatted")] for s in funcs}
     renamed = _renamed(data.get("left"), data.get("right"), lrows, rrows) if right is not None else []
     wrong = []
-    if pct is not None and float(pct) >= 100.0 and target is not None and base is not None and base.exists():
+    if (symbol is not None and pct is not None and float(pct) >= 100.0 and target is not None and base is not None
+            and base.exists()):
         from . import literals
 
         insns, at = [], 0

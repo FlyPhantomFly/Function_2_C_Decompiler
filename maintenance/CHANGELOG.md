@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.12] - 2026-12-21
+
+**Fix, Test.** The fork judge no longer calls an extern reference or an empty comparison a 100% match.
+
+- **The problem.** `forks/objdiff.py` took the first symbol with the function's name on each side, and objdiff lists undefined symbols (a function the object only calls) under the same name and kind, with no size or code. The target's instructions then had nothing to pair with, so they carried no diff markers and the fallback percentage read 100%: an unwritten function looked matched, while the unit-wide scores correctly said it was not built. The fallback also accepted an empty comparison (`[]` vs `[]`) and unpaired instructions (more target rows than base rows) as perfect, and `built` counted undefined symbols.
+- **The fix.** `_sym` now skips a function symbol with no size and no instructions, and `diff()` treats a base symbol that is not a function or has no instructions as not built (`match_percent=None`), so its rows are target-only and no score is invented. The inferred 100% now requires both instruction lists to be non-empty, equal in length and every row unmarked; `built` and `unit_scores` only count functions with instructions; the literals check only runs for a named function.
+- **Tests:** `maintenance/tests/test_maint_objdiff.py` (16 cases with synthetic objdiff JSON; 9 failed before the fix) covers extern references, object symbols, empty base functions, a definition after an undefined copy, unit scores, explicit percentages, empty and unpaired comparisons.
+- Verified: new tests pass, `tests/test_fork_judge.py` passes, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.11] - 2026-12-21
 
 **Fix, Test.** The nightly's two flaky `decomp run` failures are explained and fixed: a watcher `build()` left running could drive a later test's fake clock.
