@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.18] - 2026-12-21
+
+**Fix, Test.** Every diff now summarizes what still differs once register allocation, stack-slot offsets and instruction order are set aside, so real differences hidden past the 60-row cut are called out.
+
+- **The problem.** A near miss can show dozens of rows that differ only in register choice or scheduling. Those rows can fill the cut before a genuinely missing or wrong instruction appears, and a diff made entirely of register/order changes left the agent trying to add code where a different source-level arrangement was needed.
+- **The fix.** `scoring.py` gains `shape`, `residue` and `residue_line`, and `render_rows` adds the summary line under the counts. It canonicalizes instruction text (registers/symbols/stack displacements/branch targets, including x86 prefixes, ARM shifts/extends and branch-vs-mask mnemonics), compares target-only and yours-only instructions as multisets, and reports the instructions that remain, or says the instructions match apart from registers, slots and order. Padding (`nop`, `int3`, `lea reg, [reg]`) is ignored. This affects diff text only, not scoring or matching. `scoring.py` changed only in its diff-rendering helpers.
+- **Tests:** `maintenance/tests/test_maint_residue.py` (23 cases; all failed before the fix) checks the hidden-difference summary, the register/order-only message, frame-size differences, symbol/style normalization, and capstone-derived instruction pairs for x86, ARM, ARM64, MIPS and PowerPC.
+- Verified: new tests pass, existing agent/scoring tests pass, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.17] - 2026-12-21
 
 **Feature, Fix, Test.** `last_diff(function)` shows every differing row of an agent's last compile without compiling again, and a cut diff now points to it.

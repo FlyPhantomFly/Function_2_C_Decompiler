@@ -180,13 +180,118 @@ MARKERS = {"<": "missing", ">": "extra", "|": "different", "o": "reordered", "r"
 LEGEND = ("markers: r=regalloc s=stack-offset i=operand |=different insn <=missing (target only) >=extra (yours only) "
           "o=reordered")
 
+# Diff-residue shaping: what a differing row says once names, stack offsets, branch targets and instruction order
+# are ignored, so the residue highlights real code differences (missing/wrong instructions) behind register noise.
+_ROW_NOTE = re.compile(r"\s+;.*$")  # judge annotations appended after ';' are commentary, not instruction text
+_OPERAND_NAME = re.compile(r"(?<![\w$@?.])[$?.]?[A-Za-z_][\w$@?.]*")
+_SLOT_OFFSET = re.compile(r"(?<![\w$@?.])(?:0x[0-9a-fA-F]+|\d+)(?![\w$@?])")
+_ASM_KEYWORDS = {"ptr", "byte", "word", "dword", "qword", "tbyte", "xmmword", "short", "near", "far", "offset", "st",
+                 "lo", "hi", "ha", "l", "h", "sda21", "sda2rel", "gp_rel", "got", "call16", "got_disp",
+                 # ARM shift/extension mnemonics: `lsl #2` and `asr #2` are different instructions
+                 "lsl", "lsr", "asr", "ror", "rrx", "uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"}
+_PADDING_ROWS = {"nop", "int3", "lea R, [R]", "lea R, [R+0x0]"}
+# memory operands accessing the frame through the stack/base pointer, in x86, MIPS, PowerPC and ARM syntax
+_STACK_MEMORY = re.compile(r"\[[^\]]*\b(?:esp|ebp|rsp|rbp|sp)\b[^\]]*\]"
+                           r"|-?(?:0x[0-9a-fA-F]+|\d+)\((?:\$sp|\$fp|r1|sp)\)")
+# In a stack memory operand only the frame displacement is mapping noise; an index scale (`ecx*4`) or an ARM shift
+# amount (`lsl #2`, `uxtw #2`) records element size and remains significant.
+_SLOT_TERM = re.compile(r"(\*\s*|\b(?:lsl|lsr|asr|ror|[us]xt[bhwx])\s+#?)?(?<![\w$@?.])(-?(?:0x[0-9a-fA-F]+|\d+))"
+                        r"(?![\w$@?])")
+_BRANCH_OPCODE = re.compile(r"j|b|loop|[ct]bn?z\b")
+_NON_BRANCH_OPCODE = re.compile(r"bic|bf[ic]|bfm|bfxil|bkpt|brk|bti"
+                                r"|(?:bt[crs]?|bsf|bsr|bswap|bound|bextr|break)\b")
+_INSN_PREFIX = {"lock", "rep", "repe", "repz", "repne", "repnz", "xacquire", "xrelease", "bnd", "notrack"}
+RESIDUE_SHOWN = 5
+
+
+def shape(text: str) -> str:
+    """Canonical form used to compare differing rows by their real instruction content: registers become R, symbols
+    become S, stack-frame displacements become N, branch targets become J, and instruction prefixes stay attached
+    to the opcode they modify."""
+    line = _ROW_NOTE.sub("", text).strip()
+    if not line:
+        return ""
+    mnemonic, _, operands = line.partition(" ")
+    opcode = mnemonic.lower()
+    opcode_chain = opcode
+    while opcode in _INSN_PREFIX and operands.strip():
+        word, _, operands = operands.strip().partition(" ")
+        opcode = word.lower()
+        opcode_chain = f"{opcode_chain} {opcode}"
+
+    def replace_name(match: re.Match) -> str:
+        token = match.group(0)
+        if _REG.match(token.lower()):
+            return "R"
+        return token if token.lower() in _ASM_KEYWORDS else "S"
+
+    def rewrite_slot(match: re.Match) -> str:
+        return _SLOT_TERM.sub(lambda term: term.group(0) if term.group(1) else "N", match.group(0))
+
+    operands = _STACK_MEMORY.sub(rewrite_slot, operands.strip())
+    operands = _OPERAND_NAME.sub(replace_name, operands)
+    operands = re.sub(r"\bS\s*[-+]\s*(?:0x[0-9a-fA-F]+|\d+)", "S", operands)
+    if _BRANCH_OPCODE.match(opcode) and not _NON_BRANCH_OPCODE.match(opcode):
+        operands = re.sub(r"(?<![\w$@?])(#?)0x[0-9a-fA-F]{3,}$", r"\1J", operands)
+    return f"{opcode_chain} {operands}".strip()
+
+
+def residue(rows: list[tuple[str, str, str]]) -> tuple[list[str], list[str]]:
+    """Instructions that remain on each side after ignoring registers, symbols, stack offsets, branch targets and
+    order: (target-only, yours-only), each item written as the original row text. Padding instructions are skipped
+    because they follow from the length of preceding code."""
+    def side(index: int) -> tuple[Counter[str], dict[str, str]]:
+        counts: Counter[str] = Counter()
+        examples: dict[str, str] = {}
+        for row in rows:
+            if row[0] == " ":
+                continue
+            key = shape(row[index + 1])
+            if not key or key in _PADDING_ROWS:
+                continue
+            counts[key] += 1
+            examples.setdefault(key, _ROW_NOTE.sub("", row[index + 1]).strip())
+        return counts, examples
+
+    (target_counts, target_text), (yours_counts, yours_text) = side(0), side(1)
+    return ([target_text[k] for k in (target_counts - yours_counts).elements()],
+            [yours_text[k] for k in (yours_counts - target_counts).elements()])
+
+
+def residue_line(rows: list[tuple[str, str, str]]) -> str:
+    """One-line summary of what differs beyond register allocation and instruction order, or a note that only
+    those differ (which calls for a different source-level change than missing code)."""
+    if not any(marker != " " for marker, _, _ in rows):
+        return ""
+    target_only, yours_only = residue(rows)
+    if not target_only and not yours_only:
+        return ("Beyond registers and order: your instructions match the target's — what differs is register and "
+                "stack-slot choice or evaluation order. Try reordering statements or declarations, temporaries, "
+                "or a different variable type.")
+
+    def listed(items: list[str]) -> str:
+        counts = Counter(items)
+        parts = [f"`{text}`" + (f" x{n}" if n > 1 else "") for text, n in counts.most_common(RESIDUE_SHOWN)]
+        hidden = len(counts) - RESIDUE_SHOWN
+        if not parts:
+            return "nothing"
+        return ", ".join(parts) + (f" and {hidden} more" if hidden > 0 else "")
+
+    return (f"Beyond registers and order: the target has {listed(target_only)}; yours has {listed(yours_only)}. "
+            f"Start there; the other differing rows are register, slot and order differences that follow from these.")
+
 
 def render_rows(rows: list[tuple[str, str, str]], context: int = 2, max_rows: int = 60, run: int = 6,
                 legend: str = LEGEND, more_hint: bool = True) -> str:
     """A diff's rows as text: differing lines with `context` lines around them, at most `max_rows`, long equal
-    stretches folded. When rows are cut it says last_diff shows them all without another compile (`more_hint`)."""
+    stretches folded, plus what differs beyond register and order differences. When rows are cut it says last_diff
+    shows them all without another compile (`more_hint`)."""
     counts = Counter(m for m, _, _ in rows if m != " ")
     summary = ", ".join(f"{n} {MARKERS.get(m, m)}" for m, n in counts.most_common())
+    if summary:
+        beyond = residue_line(rows)
+        if beyond:
+            summary += "\n" + beyond
     width = min(max((len(t) for _, t, _ in rows), default=10) + 2, 44)
     show = set()
     for i, (m, _, _) in enumerate(rows):
