@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.13] - 2026-12-21
+
+**Fix, Test.** A fork match that is lost gets its measured score back, logs why it reopened, and a compile whose object lacks the function says `NOT IN YOUR BUILD`.
+
+- **The problem.** A matched function stores `best_score=0` (identical). When a later measurement found it no longer matching, `sync()` carried `0` into the reopened row (`min(score, old best)`), and `_apply_scores()` set the status to `open` without changing the score. The queue and briefs then kept calling the function matched, and agents released it untouched. Reopens also left no trail, and a compile whose unit built without defining the function showed an empty `0.0%` diff.
+- **The fix.** A matched function that is no longer matched now stores the measured score (`None` when the function isn't in the object), or `scaled(pct, n_insns)`, and a leftover `best_score=0` on an open function is mended at the next measurement. Every reopen records a `reopen` event with the measure (`full report`, `unit diff before a compile`, `unit diff after a compile of F`, `unit diff after an edit of src/x.c`) and the reason (`52.70%`, `isn't in the build's object`, or `held` when the constants differ). A compile whose object has no definition for the function prepends `NOT IN YOUR BUILD: <unit> compiled, but its object doesn't define <symbol>, so there is nothing to compare yet.` (the symbol, not a row name made unique with a quote) to the result.
+- **Tests:** `maintenance/tests/test_maint_fork_reopen.py` (6 cases with a real store and synthetic project/diff; all failed before the fix) covers direct `_apply_scores` reopens and legacy `0` mending, `sync()` reopens including a broken unit, the `NOT IN YOUR BUILD` note naming the symbol, and the symbol-vs-row name case.
+- Verified: new tests pass, `tests/test_fork_judge.py` passes, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.12] - 2026-12-21
 
 **Fix, Test.** The fork judge no longer calls an extern reference or an empty comparison a 100% match.
