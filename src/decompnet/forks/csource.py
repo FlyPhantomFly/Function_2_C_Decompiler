@@ -6,7 +6,9 @@ functions that aren't decompiled yet: `INCLUDE_ASM(...)`, `GLOBAL_ASM(...)` / `#
 
 from __future__ import annotations
 
+import bisect
 import re
+from functools import lru_cache
 
 _COMMENT_OR_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.S)
 
@@ -27,10 +29,44 @@ def is_stub(code: str) -> bool:
     return bool(re.match(r"\s*(?:#\s*pragma\s+)?(?:INCLUDE_ASM|GLOBAL_ASM|INCLUDE_RODATA_FN)\s*\(", code))
 
 
+_SCOPE_BLOCK = re.compile(r"(?<![\w:])(?:extern|namespace(?:\s+[\w:]+)?)\s*$")  # (`extern "C"`, blanked)
+
+
+@lru_cache(maxsize=4)
+def _scope_index(text: str) -> tuple[tuple[int, ...], tuple[bool, ...]]:
+    """Where each `{`, `}` or `;` in `text` ends, and whether only namespace and extern blocks are open after it:
+    `at_file_scope` at any position from a single scan, reused across lookups in the same text."""
+    clean = _blank(text)
+    ends: list[int] = []
+    states: list[bool] = []
+    opened: list[bool] = []
+    last = 0
+    for m in re.finditer(r"[{};]", clean):
+        if m.group() == "{":
+            opened.append(bool(_SCOPE_BLOCK.search(clean[last:m.start()])))
+        elif m.group() == "}" and opened:
+            opened.pop()
+        last = m.end()
+        ends.append(last)
+        states.append(all(opened))
+    return tuple(ends), tuple(states)
+
+
+def at_file_scope(text: str, at: int) -> bool:
+    """True when `at` is outside every block of code: only namespace and extern blocks, which hold definitions,
+    are open there. A call followed by a block inside a function (`while (f() != 0) {`, `} else if (f(x) == 0) {`)
+    otherwise passes for a definition of `f`; the first candidate stays the fallback for a method defined inside
+    its C++ class body, which isn't at file scope."""
+    ends, states = _scope_index(text)
+    i = bisect.bisect_right(ends, at) - 1
+    return True if i < 0 else states[i]
+
+
 def find(text: str, name: str) -> tuple[int, int] | None:
     """(start, end) of the definition of `name`, or of its asm stub; None when absent."""
     clean = _blank(text)
     simple = name.split("::")[-1]
+    fallback = None  # the first candidate, for a C++ method defined inside its class body
     if "::" in name:  # Class::method: match it exactly
         pat = re.compile(rf"(?<![\w:~]){re.escape(name)}\s*\(")
     else:  # plain name: also match a definition written as Class::name
@@ -87,8 +123,11 @@ def find(text: str, name: str) -> tuple[int, int] | None:
                 break
         if k < len(text) and text[k] == "\n":
             k += 1
-        return start, k
-    return _stub(text, simple)
+        if at_file_scope(text, start):
+            return start, k
+        if fallback is None:
+            fallback = (start, k)
+    return fallback if fallback is not None else _stub(text, simple)
 
 
 def get(text: str, name: str) -> str | None:

@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.14] - 2026-12-21
+
+**Fix, Test.** A call followed by a block inside another function is no longer taken for the called function's definition.
+
+- **The problem.** `forks/csource.py` `find()` accepted any call followed by a block as a definition if the line didn't start with `if`, `else`, `return` or `#`. Calls such as `} else if (f(x) == 0) {` or `while (f(x) != 0) {` inside a function body passed every check, so `split_file` cut overlapping spans and `compile_and_diff` spliced a try into the call site. The real `f` later in the file was never reached.
+- **The fix.** `find()` now prefers a candidate at file scope (including inside `namespace` or `extern "C"` blocks, whose braces don't hide definitions) via a new `at_file_scope()`/`_scope_index()`. The index scans braces, semicolons, comments and strings once per text and is cached (`lru_cache(maxsize=4)`), so repeated lookups in a large file don't rescan it. When no candidate is at file scope, the first candidate stays the answer, preserving C++ methods defined inside their class body.
+- **Tests:** `maintenance/tests/test_maint_csource_scope.py` (9 cases; 7 failed before the fix) covers `else if` and `while` call lookalikes, `get()`/`replace()`, in-class and out-of-class C++ methods, namespaces and `extern "C"`, comment/string braces, K&R definitions, asm stubs, and repeated lookups across a 2400-function file.
+- Verified: new tests pass, existing `test_forks.py::test_csource_finds_definitions_and_stubs` passes, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.13] - 2026-12-21
 
 **Fix, Test.** A fork match that is lost gets its measured score back, logs why it reopened, and a compile whose object lacks the function says `NOT IN YOUR BUILD`.
