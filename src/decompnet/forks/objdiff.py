@@ -22,7 +22,11 @@ KIND_MARK = {None: " ", "DIFF_NONE": " ", "DIFF_REPLACE": "|", "DIFF_DELETE": "<
 REPORT_OPTIONS = {"functionRelocDiffs": "none", "combineDataSections": True, "combineTextSections": True,
                   "ppc.calculatePoolRelocations": False}
 # Symbol names compilers make up for literals and pools, which never have to match the original's names.
-_GENERATED = re.compile(r"^(@\d+|\$LC\d+|_\$E\d+|\.\.\..*|@stringBase\d*|\.L.*)$")
+# Compilers also name generated internal code after the function: Visual C++ exception handlers and tables
+# (__ehhandler$..., __unwindfunclet$..., __ehfuncinfo$, __catch$, ...), static-local helpers and jump-table
+# labels ($L278, $T12, $LN4, $L0040101B), plus the existing literal/pool names.
+_GENERATED = re.compile(r"^(@\d+|\$LC\d+|\$[LT]\d+|\$LN\d+|\$L[0-9A-F]{8,16}|_\$E\d+|\.\.\..*|@stringBase\d*|\.L.*"
+                        r"|__(?:ehhandler|unwindfunclet|ehfuncinfo|catch|tryblocktable|unwindtable)\$.*)$")
 
 
 class ObjdiffError(NetworkError):

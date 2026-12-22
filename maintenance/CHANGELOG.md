@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.16] - 2026-12-21
+
+**Fix, Test.** Compiler-generated internal symbols (Visual C++ exception handling, static-local helpers and jump-table labels) are no longer reported as renames to agents.
+
+- **The problem.** `objdiff._GENERATED` recognized only upstream's literal/pool names (`@123`, `$LC0`, `_$E1`, `...`, `@stringBase0`, `.L*`). Visual C++ also generates names tied to a function: exception handlers and tables (`__ehhandler$...`, `__unwindfunclet$...`, `__ehfuncinfo$...`, `__catch$...`, `__tryblocktable$...`, `__unwindtable$...`), plus jump-table and EH labels (`$L278`, `$T12`, `$LN4`, `$L0040101B`). A diff with a relocation to one of those against the original's own stub name told the agent to rename a handler it cannot control.
+- **The fix.** Extend `_GENERATED` to cover `$[LT]\d+`, `$LN\d+`, `$L[0-9A-F]{8,16}` and the `__(ehhandler|unwindfunclet|ehfuncinfo|catch|tryblocktable|unwindtable)$...` family. Real renames next to them are still reported.
+- **Tests:** `maintenance/tests/test_maint_objdiff_generated.py` (14 cases failed before the fix) checks every generated name, ensures ordinary symbols are not mistaken for generated ones, and exercises `diff()` with synthetic objdiff output for generated-only and mixed rename lists.
+- Verified: new tests pass, `test_maint_objdiff.py` still passes, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.15] - 2026-12-21
 
 **Fix, Test.** Shell-style globs such as `src/**.cpp` work in `search_code` instead of raising pathlib's `ValueError`.
