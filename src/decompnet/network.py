@@ -74,6 +74,8 @@ class Network:
         self.store = Store(db_path)
         self.claim_ttl = claim_ttl
         self._pool = ThreadPoolExecutor(max_workers=8)
+        # (agent id, function id) -> its last compile's diff rows and legend, for last_diff (memory only)
+        self._last_diffs: dict[tuple[int, int], tuple[list, str]] = {}
 
     # ------------------------------------------------------------------ agents
 
@@ -419,6 +421,7 @@ class Network:
             d = scoring.DiffResult(0 if verdict else max(1, d.score), d.max_score, d.rows, verdict)
         matched_now = d.bytes_match and not scratch
         self._record(fn, agent, d.score, source, ctx["version"], matched=matched_now)
+        self.keep_diff(agent.id, fn["id"], d.rows)
 
         if scratch:
             head = f"(scratch — {fn['name']} was already matched) score {d.score}"
@@ -438,6 +441,26 @@ class Network:
         if problems:
             warn += "\nwhen linking your code at the function's address:\n" + "\n".join(f"- {p}" for p in problems)
         return {"text": f"{head}\n{d.render()}{warn}{self.stall_note(fn['id'], agent.id)}", "score": d.score, "matched": False}
+
+    def keep_diff(self, agent_id: int, function_id: int, rows: list, legend: str = scoring.LEGEND) -> None:
+        """A compile's diff rows, kept for last_diff (memory only: the next compile replaces them)."""
+        self._last_diffs[(agent_id, function_id)] = (list(rows), legend)
+
+    def last_diff(self, agent: Agent, function: str, project: str | None = None, context: int = 2) -> str:
+        """Every differing row of this agent's last compile of a function, where compile_and_diff cut the diff
+        ("more rows not shown"). Costs no compile and records nothing."""
+        fn = self._function(function, project)
+        kept = self._last_diffs.get((agent.id, fn["id"]))
+        if kept is None:
+            raise NetworkError(f"no compile of {fn['name']} by you since the app started: compile_and_diff first")
+        rows, legend = kept
+        try:
+            context = max(0, min(int(context if context is not None else 2), 10))
+        except (TypeError, ValueError):
+            raise NetworkError("context must be an integer between 0 and 10") from None
+        return (f"Full diff of your last compile of {fn['name']} ({len(rows)} rows; not a new compile):\n"
+                + scoring.render_rows(rows, context, max_rows=len(rows) * (2 * context + 2) + 10, run=len(rows) + 1,
+                                      legend=legend, more_hint=False))
 
     def stall_note(self, function_id: int, agent_id: int, after: int | None = None) -> str:
         """A nudge once an agent's last `after` compiles of a function didn't beat its best: functions that match

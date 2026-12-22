@@ -14,6 +14,7 @@ from ..network import NetworkError
 
 KIND_MARK = {None: " ", "DIFF_NONE": " ", "DIFF_REPLACE": "|", "DIFF_DELETE": "<", "DIFF_INSERT": ">",
              "DIFF_OP_MISMATCH": "|", "DIFF_ARG_MISMATCH": "i"}
+LEGEND = "markers: |=different instruction i=operand differs <=missing (target only) >=extra (yours only)"
 
 # How `objdiff-cli report generate` diffs (its base config, before the project's and unit's own options): progress
 # reports, decomp.dev and this app's sync count a function as matched by these rules, where a relocation's target
@@ -105,8 +106,7 @@ class FunctionDiff:
     def render(self, context: int = 2, max_rows: int = 60) -> str:
         from ..scoring import render_rows
 
-        return render_rows(self.rows, context, max_rows, legend="markers: |=different instruction i=operand differs "
-                           "<=missing (target only) >=extra (yours only)")
+        return render_rows(self.rows, context, max_rows, legend=LEGEND)
 
 
 def _sym(obj: dict | None, name: str) -> dict | None:

@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.17] - 2026-12-21
+
+**Feature, Fix, Test.** `last_diff(function)` shows every differing row of an agent's last compile without compiling again, and a cut diff now points to it.
+
+- **The problem.** `compile_and_diff` renders at most 60 rows; on long functions every result ended with `(N more rows not shown: fix these first)`, and the only way to see the rest was to send the same source through another compile. The rows were already available when the diff was rendered; they were just thrown away.
+- **The fix.** `Network.keep_diff()` remembers the last compile's diff rows and legend per agent and function (memory only; nothing is recorded in the database), both in `Network.attempt()` for ROM projects and `ForkEngine._attempt()` for forks. New `Network.last_diff()` renders the full diff (no run folding, no row cut) and raises `NetworkError` pointing to `compile_and_diff` when the agent has not compiled that function yet; another agent's compile is not visible. `render_rows()` gains `more_hint` (default on) so a cut diff says `last_diff(function) shows every row of this compile without compiling again`. The `last_diff` tool is registered in the MCP server and tool list for ROM and fork projects. `scoring.py` changed only in this rendering text/parameter.
+- **Tests:** `maintenance/tests/test_maint_last_diff.py` (5 cases; all failed before the fix) checks the cut-line hint and opt-out, full output and no attempts recorded, per-agent isolation, bad/clamped context, tool registration and the handler, plus integration through a synthetic ROM `attempt()` and a fake fork `_attempt()`.
+- Verified: new tests pass, targeted network/fork/objdiff tests pass, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.16] - 2026-12-21
 
 **Fix, Test.** Compiler-generated internal symbols (Visual C++ exception handling, static-local helpers and jump-table labels) are no longer reported as renames to agents.

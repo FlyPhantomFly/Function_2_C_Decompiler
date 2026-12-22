@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .. import similarity, toolchains
 from ..forks import catalog, csource, datadiff, drafts, dtksplits, ghidra, scratch_dsd, scratch_dtk
+from ..forks.objdiff import LEGEND as OBJDIFF_LEGEND
 from ..forks.objdiff import ObjdiffError
 from ..forks.project import EDITABLE, STATE, ForkError, ForkProject
 from ..network import Agent, Network, NetworkError
@@ -1701,6 +1702,7 @@ class ForkEngine:
                 return {"text": f"❌ REJECTED and undone: {unit.source} is linked into the game, and with your change "
                                 f"the game no longer builds byte for byte:\n{_tail(ok[1])}", "score": None,
                         "matched": False}
+            self.net.keep_diff(agent.id, fn["id"], d.rows, legend=OBJDIFF_LEGEND)
             pct = d.match_percent if d.match_percent is not None else 0.0
             score = max(1, len(d.literals)) if d.literals else scaled(pct, fn["n_insns"])
             matched = d.matched
