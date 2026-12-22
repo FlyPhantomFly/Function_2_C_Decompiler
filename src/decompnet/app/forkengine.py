@@ -57,6 +57,17 @@ from .forkhelpers import (  # noqa: F401  (names the engine and its callers use)
 )
 
 _REPO = re.compile(r"^(https://(github\.com|gitlab\.com|codeberg\.org|git\.[\w.-]+)/[\w.-]+/[\w.-]+?)(\.git)?/?$")
+
+
+def _path_glob(pattern: str) -> str:
+    """A shell-style path pattern as pathlib expects it: drop a leading `/` (searched from the project root) and
+    make each `**` a whole path component (`src/**.cpp` -> `src/**/*.cpp`, `src**/x.h` -> `src*/**/x.h`).
+    pathlib raises ValueError when `**` touches another name."""
+    pattern = pattern.strip().lstrip("/")
+    pattern = re.sub(r"(?<=[^/])\*\*", "*/**", pattern)
+    return re.sub(r"\*\*(?=[^/])", "**/*", pattern)
+
+
 # A match has to come from C/C++: no inline assembly, asm functions, asm includes or embedded binaries.
 _CHEAT = re.compile(r"\b(__asm__|__asm|asm|_asm)\b|INCLUDE_ASM|GLOBAL_ASM|INCLUDE_RODATA|\.incbin|#\s*include\s*[\"<][^\">]*\.(s|S|asm|bin|inc\.c)[\">]")
 
@@ -1962,7 +1973,11 @@ class ForkEngine:
             rx = re.compile(re.escape(pattern))
         root = fp.root.resolve()
         if glob:
-            files = sorted(fp.root.glob(glob))
+            glob = _path_glob(glob)
+            try:
+                files = sorted(fp.root.glob(glob))
+            except ValueError as e:
+                raise NetworkError(f"bad glob {glob!r}: {e}. Examples: src/**/*.cpp, include/*.h") from None
         else:
             files = sorted(p for ext in ("c", "cc", "cpp", "h", "hpp", "inc") for p in fp.root.rglob(f"*.{ext}"))
         hits = []

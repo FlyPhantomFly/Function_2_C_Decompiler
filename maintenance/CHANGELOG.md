@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.15] - 2026-12-21
+
+**Fix, Test.** Shell-style globs such as `src/**.cpp` work in `search_code` instead of raising pathlib's `ValueError`.
+
+- **The problem.** Agents write `**` next to a name or extension (`src/**.cpp`, `**.h`, `src**/x.h`), but pathlib only accepts `**` as a whole path component. `ForkEngine.search()` passed the pattern straight to `Path.glob()`, which raised `ValueError: Invalid pattern: '**' can only be an entire path component` and the tool failed. A leading `/` also made the path absolute, so it never matched project files.
+- **The fix.** New `_path_glob()` strips whitespace and a leading `/` and rewrites each `**` touching a name or extension into whole path components (`src/**.cpp` -> `src/**/*.cpp`, `src**/x.h` -> `src*/**/x.h`). If pathlib still rejects a pattern, `search()` raises `NetworkError` with the pattern and valid examples (`src/**/*.cpp`, `include/*.h`).
+- **Tests:** `maintenance/tests/test_maint_search_glob.py` (9 cases; failed before the fix) checks the normalization cases, searching nested files with `src/**.cpp`, `**.h` and `/src/**.cpp`, scope exclusion, and the wrapped bad-glob error.
+- Verified: new tests pass, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.14] - 2026-12-21
 
 **Fix, Test.** A call followed by a block inside another function is no longer taken for the called function's definition.
