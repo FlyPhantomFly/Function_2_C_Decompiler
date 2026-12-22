@@ -9,11 +9,11 @@ turns up.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 import re
 import struct
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .. import toolchains
@@ -22,6 +22,22 @@ from . import gba_candidates
 from .n64 import RomError
 
 BASE = 0x08000000
+ARM_NOP = 0xE1A00000  # mov r0, r0
+THUMB_NOPS = (0x46C0, 0xBF00)  # mov r8, r8 ; the Thumb-2 nop
+
+
+def is_padding(code: bytes, thumb: bool) -> bool:
+    """Whether `code` is only alignment padding in the function's mode: zero fill, or its nop repeated.
+    The mode is given (not guessed from the bytes): an ARM nop's bytes can read as a Thumb instruction and back."""
+    if not code:
+        return False
+    if not any(code):
+        return True
+    if thumb:
+        return len(code) % 2 == 0 and all(
+            int.from_bytes(code[i:i + 2], "little") in THUMB_NOPS for i in range(0, len(code), 2))
+    return len(code) % 4 == 0 and all(
+        int.from_bytes(code[i:i + 4], "little") == ARM_NOP for i in range(0, len(code), 4))
 
 
 def is_gba(data: bytes) -> bool:

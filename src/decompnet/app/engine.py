@@ -27,7 +27,7 @@ from .. import scoring, seeds, similarity, toolchains
 from ..elfobj import FunctionObj
 from ..network import Agent, Network, NetworkError, _hash_token
 from ..rom import detect, match, split
-from ..rom.symbols import AUTO_NAME, IDENT, Symbol, SymbolTable
+from ..rom.symbols import IDENT, Symbol, SymbolTable
 
 DEFAULT_TOOLCHAIN = {"KMC": "gcc-2.7.2-kmc", "IDO": "ido-7.1", "PSYQ": "gcc-2.7.2-psx", "EEGCC": "ee-gcc-2.96",
                      "AGBCC": "agbcc"}
@@ -773,21 +773,34 @@ class RomNetwork(Network):
         if old is not None:
             old.size = head.size
         th, tt = self._make_target(proj, head, syms), self._make_target(proj, tail, syms)
+        big_endian = self.cfg(proj).get("big_endian", True)
+        head_padding = split.is_padding(th.code)
+        # the tail's first word may be the head's branch delay slot: that belongs to the head, not padding
+        tail_padding = split.is_padding(tt.code) and not split.ends_in_delay_branch(th.code, big_endian)
+        head_meta = json.loads(fn["meta"] or "{}")
+        if head_padding:
+            head_meta["asm_code"] = "alignment padding (all nops)"
+        tail_meta = {"asm_code": "alignment padding (all nops)"} if tail_padding else None
         with self.store.tx() as db:
-            db.execute("UPDATE functions SET size=?, n_insns=?, target=?, relocs=?, asm=?, seed=NULL, best_score=NULL "
-                       "WHERE id=?", (head.size, len(head.lines), th.code, json.dumps(th.to_json()),
-                                      self._asm_source(head), fn["id"]))
-            db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (proj["id"], new_name, tail.size, len(tail.lines), tt.code,
-                                                        json.dumps(tt.to_json()), self._asm_source(tail), None,
-                                                        fn["unit"], addr, tail.rom))
+            db.execute("UPDATE functions SET size=?, n_insns=?, target=?, relocs=?, asm=?, seed=NULL, best_score=NULL, "
+                       "best_source=NULL, best_agent_id=NULL, status=?, meta=? WHERE id=?",
+                       (head.size, len(head.lines), th.code, json.dumps(th.to_json()), self._asm_source(head),
+                        "asm" if head_padding else fn["status"], json.dumps(head_meta) if head_meta else None,
+                        fn["id"]))
+            if head_padding:
+                db.execute("DELETE FROM claims WHERE function_id=?", (fn["id"],))
+            db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset,"
+                       "status,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (proj["id"], new_name, tail.size, len(tail.lines), tt.code, json.dumps(tt.to_json()),
+                        self._asm_source(tail), None, fn["unit"], addr, tail.rom,
+                        "asm" if tail_padding else "open", json.dumps(tail_meta) if tail_meta else None))
             db.execute("UPDATE symbols SET size=? WHERE project_id=? AND name=?", (head.size, proj["id"], fn["name"]))
             db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
                        (proj["id"], new_name, addr, tail.size, "func"))
             self._event(db, proj["id"], agent.id, "split", f"{fn['name']} / {new_name}")
         self._xrefs.pop(proj["id"], None)
         return (f"✅ split: {fn['name']} is now {len(head.lines)} instructions; {new_name} at 0x{addr:08X} has "
-                f"{len(tail.lines)}. Continue with {fn['name']} (get_function shows its new assembly).")
+                f"{len(tail.lines)}. {self._split_continue(fn['name'], new_name, head_padding, tail_padding)}")
 
     def _split_gba(self, agent: Agent, proj, fn, addr: int, new_name: str, syms: SymbolTable) -> str:
         """Cut a GBA function's bytes and assembly in two at `addr` (Thumb: a halfword boundary)."""
@@ -800,17 +813,32 @@ class RomNetwork(Network):
         cut = re.search(rf"^(?:_|\.L){addr:08X}:|^\t(?:thumb|arm)_func_start \w*{addr:08X}\b", fn["asm"], re.M)
         asm_head, asm_tail = ((fn["asm"][:cut.start()], fn["asm"][cut.start():]) if cut else
                               (fn["asm"], f"\tthumb_func_start {new_name}\n@ split from {fn['name']}: see its assembly\n"))
+        from ..rom import gba
+
         refs = json.loads(fn["relocs"])
         refs_head = [r for r in refs if r[0] < off]
         refs_tail = [[r[0] - off, r[1], r[2]] for r in refs if r[0] >= off]
         syms.add(Symbol(new_name, addr, len(tail), "func"))
+        thumb = "arm_func_start" not in (fn["asm"] or "")
+        head_padding = gba.is_padding(head, thumb)
+        tail_padding = gba.is_padding(tail, thumb)
+        head_meta = json.loads(fn["meta"] or "{}")
+        if head_padding:
+            head_meta["asm_code"] = "alignment padding (all nops)"
+        tail_meta = {"asm_code": "alignment padding (all nops)"} if tail_padding else None
         with self.store.tx() as db:
-            db.execute("UPDATE functions SET size=?, n_insns=?, target=?, relocs=?, asm=?, seed=NULL, best_score=NULL "
-                       "WHERE id=?", (len(head), max(1, len(head) // 2), head, json.dumps(refs_head), asm_head, fn["id"]))
-            db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (proj["id"], new_name, len(tail), max(1, len(tail) // 2), tail,
-                                                        json.dumps(refs_tail), asm_tail, None, fn["unit"], addr,
-                                                        fn["rom_offset"] + off))
+            db.execute("UPDATE functions SET size=?, n_insns=?, target=?, relocs=?, asm=?, seed=NULL, best_score=NULL, "
+                       "best_source=NULL, best_agent_id=NULL, status=?, meta=? WHERE id=?",
+                       (len(head), max(1, len(head) // 2), head, json.dumps(refs_head), asm_head,
+                        "asm" if head_padding else fn["status"], json.dumps(head_meta) if head_meta else None,
+                        fn["id"]))
+            if head_padding:
+                db.execute("DELETE FROM claims WHERE function_id=?", (fn["id"],))
+            db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset,"
+                       "status,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (proj["id"], new_name, len(tail), max(1, len(tail) // 2), tail, json.dumps(refs_tail),
+                        asm_tail, None, fn["unit"], addr, fn["rom_offset"] + off,
+                        "asm" if tail_padding else "open", json.dumps(tail_meta) if tail_meta else None))
             db.execute("UPDATE symbols SET size=? WHERE project_id=? AND name=?", (len(head), proj["id"], fn["name"]))
             db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
                        (proj["id"], new_name, addr, len(tail), "func"))
@@ -818,7 +846,20 @@ class RomNetwork(Network):
         self._xrefs.pop(proj["id"], None)
         self._ops.pop(proj["id"], None)
         return (f"✅ split: {fn['name']} is now {len(head)} bytes; {new_name} at 0x{addr:08X} has {len(tail)}. "
-                f"Continue with {fn['name']} (get_function shows its new assembly).")
+                f"{self._split_continue(fn['name'], new_name, head_padding, tail_padding)}")
+
+    @staticmethod
+    def _split_continue(head: str, tail: str, head_padding: bool, tail_padding: bool) -> str:
+        """What the split reply tells the agent to pick up next, after a padding half is set aside."""
+        if head_padding and tail_padding:
+            return "Both halves were only alignment padding and are set aside; there is nothing left to continue with."
+        if head_padding:
+            return (f"The head was only alignment padding and is set aside; pick up {tail} instead "
+                    "(get_function shows its assembly).")
+        if tail_padding:
+            return (f"The tail was only alignment padding and is set aside; pick up {head} instead "
+                    "(get_function shows its new assembly).")
+        return f"Continue with {head} (get_function shows its new assembly)."
 
     def _add_gba_function(self, agent: Agent, proj, prev, addr: int, new_name: str, syms: SymbolTable) -> str:
         from ..rom import gba, gba_candidates

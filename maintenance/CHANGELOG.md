@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.19] - 2026-12-21
+
+**Fix, Test.** Splitting a function clears the head's stale best attempt, and a split half that is only alignment padding is set aside instead of staying open.
+
+- **The problem.** `split_function` changed the head's size and bytes and cleared its seed and score, but kept `best_source`/`best_agent_id`: the trimmed head still advertised the pre-split function's C as its best attempt. Also, cutting a merged function so that one half was pure padding (leading MIPS nops, or GBA Thumb/ARM nops or zero fill) left that sliver in the open pool, with any claim on it intact, so agents could claim a lone nop; the reply still told them to continue with the dead head.
+- **The fix.** Both the MIPS/ROM and GBA split paths now reset `best_source` and `best_agent_id` alongside seed/score. New `rom.split.is_padding()` (whole MIPS nop words) and `rom.split.ends_in_delay_branch()` (do not retire a tail whose first word is the head's delay slot), plus `rom.gba.is_padding(code, thumb)` (zero fill, ARM `mov r0,r0`, or Thumb nops, using the function's stored mode rather than guessing from bytes). A pure-padding head or tail gets status `asm` with `meta.asm_code = "alignment padding (all nops)"`; a retired head's claim is deleted, and the split reply points at the remaining half (or says there is nothing left).
+- **Tests:** `maintenance/tests/test_maint_split_padding.py` (7 cases; the reset and retirement cases failed before the fix) covers stale best clearing, padding head/tail and both-halves retirement, claim release, the delay-slot guard, GBA Thumb and ARM padding, and the padding readers.
+- Verified: new tests pass, `tests/test_app_engine.py` and `tests/test_handwritten.py` pass, ruff clean on the changed files, `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.18] - 2026-12-21
 
 **Fix, Test.** Every diff now summarizes what still differs once register allocation, stack-slot offsets and instruction order are set aside, so real differences hidden past the 60-row cut are called out.

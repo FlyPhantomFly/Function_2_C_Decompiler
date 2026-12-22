@@ -209,6 +209,20 @@ def parse_function(path: Path, segment: str, big_endian: bool = True) -> RomFunc
     return RomFunction(name, lines[0].vram, lines[0].rom, segment, lines, path, labels)
 
 
+def is_padding(code: bytes) -> bool:
+    """Whether `code` is only MIPS alignment padding: whole nop words (0x00000000)."""
+    return bool(code) and len(code) % 4 == 0 and not any(code)
+
+
+def ends_in_delay_branch(code: bytes, big_endian: bool = True) -> bool:
+    """Whether `code`'s last instruction has a delay slot, so the word after it belongs to it (a delay-slot
+    nop is not alignment padding)."""
+    if not code or len(code) % 4:
+        return False
+    order = "big" if big_endian else "little"
+    return bool(rabbitizer.Instruction(int.from_bytes(code[-4:], order)).hasDelaySlot())
+
+
 def _trim_padding(lines: list[AsmLine]) -> None:
     """Alignment padding between source files shows up as nops after the last function of a file.
     A nop in a delay slot belongs to the function; any nop after that is padding."""
