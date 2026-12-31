@@ -23,6 +23,7 @@ from pathlib import Path
 import yaml
 
 from .. import HOME_URL, elfobj, toolchains
+from ..forks import csource
 from ..limits import capped
 from . import match
 from .symbols import AUTO_NAME
@@ -43,6 +44,19 @@ DISCARD = ["*(.reginfo)", "*(.MIPS.abiflags)", "*(.MIPS.options)", "*(.pdr)", "*
 
 class ExportError(RuntimeError):
     pass
+
+
+def _strip_extra_functions(net, proj, header: str, name: str, source: str, compiled):
+    """Drop other function definitions from a compiled source and recompile it; return (source, compiled, extras)."""
+    extra = [n for n in elfobj.list_functions(compiled.obj) if n != name]
+    if extra:
+        trimmed = csource.without(source, extra)
+        if trimmed != source:
+            again = net._compile(proj, header, trimmed)
+            if again.ok:
+                source, compiled = trimmed, again
+                extra = [n for n in elfobj.list_functions(compiled.obj) if n != name]
+    return source, compiled, extra
 
 
 def _first_address(path: Path) -> tuple[int | None, int | None]:
@@ -154,22 +168,18 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
             continue
         unit = net._effective_unit(row, units)
         hdr = net._context(proj["id"], unit)["header"]
-        compiled = net._compile(proj, hdr, row["matched_source"])
+        source = row["matched_source"]
+        compiled = net._compile(proj, hdr, source)
         if not compiled.ok:
             as_fallback.append((f["name"], "doesn't compile any more"))
             f["kind"] = "asm"
             continue
-        source = row["matched_source"]
-        others = [n for n in elfobj.list_functions(compiled.obj) if n != row["name"]]
-        if others:  # one object per function, placed at that function's address: a source that defines more would overlap whatever follows
-            alone = only_function(source, row["name"])  # so keep this function and what it needs, and drop the other definitions
-            again = net._compile(proj, hdr, alone) if alone != source else None
-            if again is not None and again.ok and not [n for n in elfobj.list_functions(again.obj) if n != row["name"]]:
-                source, compiled = alone, again  # whether it still matches is decided by the link below, as for every function
-            else:
-                as_fallback.append((f["name"], f"its source also defines {', '.join(others[:3])}{' and more' if len(others) > 3 else ''}: one function per file is exported"))
-                f["kind"] = "asm"
-                continue
+        # one object per function, placed at that address: any other definition would overlap what follows
+        source, compiled, extra = _strip_extra_functions(net, proj, hdr, row["name"], source, compiled)
+        if extra:
+            as_fallback.append((f["name"], "defines other functions too"))
+            f["kind"] = "asm"
+            continue
         linked = match.link(compiled.obj, row["name"], net._rom_target(row), net.symbols(proj["id"]), net.reader(proj))
         if not linked.exact:
             as_fallback.append((f["name"], "no longer matches"))

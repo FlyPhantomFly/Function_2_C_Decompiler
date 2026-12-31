@@ -142,3 +142,37 @@ def replace(text: str, name: str, code: str) -> str:
     if span is None:
         return text.rstrip("\n") + "\n\n" + code
     return text[:span[0]] + code + text[span[1]:]
+
+
+# Reccmp annotations (`// FUNCTION: 0x...`, `// GLOBAL:`, ...) label an address, they don't describe the function
+# that happens to follow them.
+_MARKER = re.compile(r"//\s*(?:FUNCTION|STUB|TEMPLATE|SYNTHETIC|LIBRARY|GLOBAL|VTABLE|STRING|LINE):")
+
+
+def comment_above(text: str, start: int) -> int:
+    """Where a block of comments immediately above `start` begins, stopping at blank lines, pragmas and markers."""
+    at = start
+    while at > 0:
+        prev = text.rfind("\n", 0, at - 1) + 1
+        line = text[prev:at].strip()
+        if line.startswith("//") and not _MARKER.match(line):
+            at = prev
+        elif line.endswith("*/"):
+            opens = text.rfind("/*", 0, at)
+            if opens < 0 or text[text.rfind("\n", 0, opens) + 1:opens].strip():
+                break
+            at = text.rfind("\n", 0, opens) + 1
+        else:
+            break
+    return at
+
+
+def without(text: str, names) -> str:
+    """Remove the file-scope definitions of `names` (with comments attached to them) from `text`; leave pragmas."""
+    for name in names:
+        span = find(text, name)
+        if span is None or not at_file_scope(text, span[0]):
+            continue
+        lo = comment_above(text, span[0])
+        text = text[:lo] + text[span[1]:]
+    return text

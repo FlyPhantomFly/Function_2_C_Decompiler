@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.20] - 2026-12-30
+
+**Fix, Test.** A batch of ROM functions judged together no longer saves every function in each one's source, and exports trim old multi-function matches safely.
+
+- **The problem.** `attempt_many` passed the whole batch source to each `attempt()` for ROM projects (only fork projects stripped the other definitions), so a matched function stored neighboring functions in its `matched_source`. Exporting then wrote all of them into one per-function file, overlapping the next function's slot and breaking the generated link. `csource.without` did not exist, and exports did not detect or trim old multi-function matches.
+- **The fix.** `forks/csource.py` gains `without(text, names)`: it removes file-scope definitions of the named functions together with comments directly attached above them, stopping at blank lines, pragmas, and reccmp markers (`// FUNCTION:`, `// GLOBAL:`, ...), and leaving non-file-scope lookalikes alone. `attempt_many` uses it for ROM batches (forks keep `one_definition`), and the claim notice says the other definitions are removed. `rom/export.py` factors `_strip_extra_functions`: detects extra symbols with `elfobj.list_functions`, trims with `csource.without`, recompiles, and keeps the trimmed source when it compiles; `export_rom` and `export_gba` now use it, write the trimmed source, and fall back to assembly with `"defines other functions too"` if extras remain. The existing `only_function` helper stays for compatibility.
+- **Tests:** `maintenance/tests/test_maint_strip_extra_defs.py` (8 cases; the batch-stripping and export-trimming cases failed before the fix) covers comment attachment, marker/pragma boundaries, missing names and call lookalikes, namespaces and C++ methods, ROM `attempt_many` stripping, the export trimming helper on success/failure/remaining extras, and GBA `_check_c` returning the trimmed source.
+- Verified: new tests and existing csource tests pass; compileall clean; full suite: 862 passed, 171 skipped, 0 failed; `bump_version.py --check` ok.
+- Nothing for users to do.
+
 ## [0.12.19] - 2026-12-21
 
 **Fix, Test.** Splitting a function clears the head's stale best attempt, and a split half that is only alignment padding is set aside instead of staying open.

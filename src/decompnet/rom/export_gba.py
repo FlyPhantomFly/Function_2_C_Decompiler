@@ -18,7 +18,7 @@ from pathlib import Path
 from .. import HOME_URL
 from ..limits import capped
 from . import match_arm
-from .export import ExportError
+from .export import ExportError, _strip_extra_functions
 from .gba import BASE
 from .symbols import AUTO_NAME
 
@@ -48,13 +48,13 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         functions.append(f)
         if row["status"] != "matched" or not row["matched_source"]:
             continue
-        why = _check_c(net, proj, row, thumb, units, f)
+        source, why = _check_c(net, proj, row, thumb, units, f)
         if why:
             fallback.append((row["name"], why))
             continue
         src = out / "src" / f"{row['name']}.c"
         src.parent.mkdir(exist_ok=True)
-        src.write_text(f'#include "common.h"\n\n{row["matched_source"].strip()}\n', encoding="utf-8")
+        src.write_text(f'#include "common.h"\n\n{source.strip()}\n', encoding="utf-8")
         f["c"] = src.relative_to(out).as_posix()
 
     names = {f["name"] for f in functions}
@@ -84,26 +84,31 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
             "fallback": fallback, "log": (proc.stdout + proc.stderr)[-3000:]}
 
 
-def _check_c(net, proj, row, thumb: bool, units, f: dict) -> str | None:
-    """Why a matched function can't be C in the tree (None: it can), recording where its own data goes."""
+def _check_c(net, proj, row, thumb: bool, units, f: dict) -> tuple[str | None, str | None]:
+    """(source to export, why it can't be C in the tree), recording where its own data goes."""
+    source = row["matched_source"]
     if row["vram"] % 4:
-        return "it starts halfway a word, where agbcc never puts a function"
+        return None, "it starts halfway a word, where agbcc never puts a function"
     hdr = net._context(proj["id"], net._effective_unit(row, units))["header"]
-    compiled = net._compile(proj, hdr, row["matched_source"])
+    compiled = net._compile(proj, hdr, source)
     if not compiled.ok:
-        return "doesn't compile any more"
+        return None, "doesn't compile any more"
+    # old batched matches saved the whole batch as each function's source: keep only this one
+    source, compiled, extra = _strip_extra_functions(net, proj, hdr, row["name"], source, compiled)
+    if extra:
+        return None, "defines other functions too"
     linked = match_arm.link(compiled.obj, row["name"], match_arm.ArmTarget(row["name"], row["vram"], row["target"], thumb),
                             net.symbols(proj["id"]), net.reader(proj))
     if not linked.exact:
-        return "no longer matches"
+        return None, "no longer matches"
     own = {}
     for section, offsets in linked.placements.items():
         base = {addr - off for off, addr in offsets.items()}
         if len(base) != 1:
-            return "its own data isn't laid out like the game's"
+            return None, "its own data isn't laid out like the game's"
         own[section] = base.pop()
     f["own"] = own
-    return None
+    return source, None
 
 
 def _docs(out: Path, title: str, matched: int, total: int, fallback) -> None:
