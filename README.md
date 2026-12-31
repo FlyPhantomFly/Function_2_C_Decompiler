@@ -326,7 +326,8 @@ full decomp you can port and mod:
   code shipped compressed, and the export rebuilds the ROM byte for byte. For now the export puts every function at
   its original address: right for matching and for a port, while a mod that makes code bigger needs a shiftable
   build. An **experimental** one exists (`decomp shift-prep --layout`; see `maintenance/SHIFTABLE_EXPORT.md`): it is
-  verified on the demo ROM only, not on those games.
+  verified on the demo ROM and on goose64, an open-source libultra homebrew game, not on those commercial games;
+  overlays, compression, a global pointer, pointers into data or bss and other boot chips are still untested.
 
 **Beta: PlayStation, PlayStation 2, Game Boy Advance and DS.** They work end to end and are tested on homemade
 games, much less on real ones so far. Expect rough edges, and please
@@ -358,8 +359,8 @@ now; C++ there (mostly PS2 games) is coming. Public decomps use whatever languag
 tools run with a memory cap, so a runaway analysis can't take your computer down.
 
 **Windows.** Several of the compilers (KMC GCC, the PlayStation GCCs, EE-GCC, agbcc) only exist as Linux programs,
-so on Windows Function_2_C_Decompiler runs in its own WSL 2 distribution. The installer sets that up; you use the app in your
-browser as usual, and the results are byte-identical to Linux. macOS isn't supported.
+so on Windows run Function_2_C_Decompiler inside WSL 2 following the Linux steps above; this fork's own Windows installer
+is switched off. You use the app in your browser as usual, and the results are byte-identical to Linux. macOS isn't supported.
 
 **When something goes wrong.** A failed import stays on screen with the reason and what happened, and **Copy for a
 bug report** puts the version, the error and the log on your clipboard for an

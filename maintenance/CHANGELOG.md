@@ -13,6 +13,14 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.23] - 2026-12-30
+
+**Docs.** The maintenance plan and README catch up with what the fork already does.
+
+- `maintenance/MAINTENANCE_PLAN.md` still described itself as status as of 0.12.9 and listed two gaps that later releases closed: multi-function sources exported as assembly (fixed for exports in 0.12.10 and for batches/old matches in 0.12.20) and the shiftable layout never tried on a real game (goose64 in 0.12.7). Its release status also still said the release workflow had never run on GitHub. The status heading, next steps, Phase 3 and Phase 4 notes now reflect those releases and point at `maintenance/README.md` for the release order.
+- `README.md` said the Windows installer sets up Function_2_C_Decompiler's WSL distribution, contradicting its own install section (the upstream Windows installer is switched off in this fork; on Windows, follow the Linux steps inside WSL 2). Its experimental shiftable-export note also said it was verified on the demo ROM only; it now names goose64 as the second verified game and lists what is still untested (overlays, compression, a global pointer, pointers into data or bss, other boot chips).
+- Verified: documentation-only change; full suite, compileall, lint and `bump_version.py --check` pass. Nothing for users to do.
+
 ## [0.12.22] - 2026-12-30
 
 **Fix, Test.** A compile or file edit now refuses when something else changed the source file before or during the build, instead of recording/committing the other change or overwriting it.
