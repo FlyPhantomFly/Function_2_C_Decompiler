@@ -4,9 +4,11 @@ imports them under the same names."""
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 from ..forks import csource, drafts
 from ..forks.project import ForkProject
@@ -19,6 +21,41 @@ _REGVAR = re.compile(r"\b(?:asm|__asm__|__asm)\s*\(\s*\"\$?[a-z]{1,2}\d{0,2}\"\s
 
 def _strip_comments(code: str) -> str:
     return _REGVAR.sub(" ", re.sub(r"//[^\n]*|/\*.*?\*/", " ", code, flags=re.S))
+
+
+def _as_written(text: str) -> bytes:
+    """The bytes `Path.write_text(text, encoding="utf-8")` puts on disk on this platform."""
+    return text.replace("\n", os.linesep).encode("utf-8")
+
+
+def _holds(path: Path, text: str) -> bool:
+    """Whether `path` currently contains exactly the bytes that writing `text` produces."""
+    try:
+        return path.read_bytes() == _as_written(text)
+    except OSError:
+        return False
+
+
+def _reads(path: Path, text: str, existed: bool = True) -> bool:
+    """Whether `path` still has the text/existence read before preparing a change (line ends untouched)."""
+    try:
+        content = path.read_text(errors="replace", encoding="utf-8")
+    except OSError:
+        return not existed
+    return existed and content == text
+
+
+def _overwritten(path: Path, rel: str, what: str) -> NetworkError:
+    """Refusal for a file that changed underneath an edit; touch it so the next build reads what is there now."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+    return NetworkError(
+        f"{rel} does not contain {what} any more: it was changed by something else (an editor or build step) "
+        "while this change was being prepared or built. Nothing was recorded and the file was left as it is; "
+        "read it and send your change again."
+    )
 
 
 def _slug(text: str) -> str:

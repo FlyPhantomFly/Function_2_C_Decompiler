@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.22] - 2026-12-30
+
+**Fix, Test.** A compile or file edit now refuses when something else changed the source file before or during the build, instead of recording/committing the other change or overwriting it.
+
+- **The problem.** `_attempt`, `_edit_source` and `_edit_shared` wrote the new text to the file and went straight into building, with no check that the file still held what was written. An editor saving its own copy while a build ran meant the old/new code was judged while the editor's file was committed under the agent's result, and a later undo could overwrite the editor's work. A file changed between reading and writing could also be silently overwritten.
+- **The fix.** `app/forkhelpers.py` gains `_as_written` (the exact bytes `Path.write_text` produces), `_holds` (byte comparison), `_reads` (pre-write text/existence check) and `_overwritten` (touch the file so the next build sees it, and return a `NetworkError` refusal that leaves the file alone). `ForkEngine._attempt` now checks the file before writing, after the build, after diffing and after a linked-game verify; on a mismatch it leaves the file as it is, rebuilds the unit, records nothing and commits nothing. `_edit_source` checks before writing and after every unit build/diff/verify, rebuilding all units and refusing without undo/commit/score updates; `_edit_shared` does the same before writing and after `_build_all`, verify, report and before re-writing after a lost-match check.
+- **Tests:** `maintenance/tests/test_maint_write_verification.py` (7 cases) covers the byte/line-ending/read/refusal helpers, `_attempt` with a mid-build overwrite and a pre-write overwrite, `_edit_source` with a mid-build and baseline overwrite, and `_edit_shared` with a mid-build and baseline overwrite. The regression cases failed before the checks (the old code either overwrote the external change or recorded/committed it).
+- Verified: new and existing fork tests pass; compileall clean; full suite: 879 passed, 171 skipped, 0 failed; `bump_version.py --check` ok.
+- Nothing for users to do; if refused, re-read the file and resend the edit.
+
 ## [0.12.21] - 2026-12-30
 
 **Fix, Test.** Exporting a ROM now moves stale splat data boundaries past functions extended by delay-slot recovery, so matched C objects no longer collide with data in the generated link.

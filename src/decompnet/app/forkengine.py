@@ -40,12 +40,16 @@ from .forkhelpers import (  # noqa: F401  (names the engine and its callers use)
     _REGVAR,
     _SOURCE_INCLUDE,
     _around,
+    _as_written,
     _digest,
     _file_scope_lines,
     _floor_pct,
     _headers_defining,
+    _holds,
     _matched_in,
+    _overwritten,
     _pragmas_around,
+    _reads,
     _renamed_note,
     _slug,
     _strip_comments,
@@ -1642,7 +1646,8 @@ class ForkEngine:
         symbol = meta.get("symbol") or fn["name"]
         linked = unit.complete and fp.linkable()  # the game is built from this file: changes must keep it identical
         with self._tree(proj).exclusive() if linked else self._tree(proj).shared(), self._unit_lock(proj, unit.name):
-            before = path.read_text(errors="replace", encoding="utf-8") if path.exists() else ""
+            existed = path.exists()
+            before = path.read_text(errors="replace", encoding="utf-8") if existed else ""
             # What matches in the file as it is now is what this change must keep (not the database's idea of it,
             # which a change outside Function_2_C_Decompiler or a different measurement can leave behind)
             scores, builds = self._baseline(proj, fp, unit, before)
@@ -1666,6 +1671,14 @@ class ForkEngine:
             else:
                 after = self._insert_in_order(proj, fp, unit, fn, before, pre + code.rstrip("\n") + "\n" + post)
             after = _with_includes(after, includes, prelude)
+
+            def refuse_overwrite() -> NetworkError:
+                error = _overwritten(path, unit.source, f"the new code for {fn['name']}")
+                self._build_unit(proj, fp, unit)
+                return error
+
+            if not _reads(path, before, existed):
+                raise refuse_overwrite()
             path.write_text(after, encoding="utf-8")
 
             def undo() -> None:
@@ -1674,6 +1687,8 @@ class ForkEngine:
                     self._keep_scores(proj, unit, before, scores)
 
             ok, log = self._build_unit(proj, fp, unit)
+            if not _holds(path, after):
+                raise refuse_overwrite()
             if not ok:
                 undo()
                 if quiet is None:
@@ -1685,8 +1700,12 @@ class ForkEngine:
             try:
                 d = fp.diff(unit, symbol)
             except (ObjdiffError, ForkError) as e:
+                if not _holds(path, after):
+                    raise refuse_overwrite()
                 undo()
                 return {"text": f"❌ objdiff couldn't compare (your change was undone): {e}", "score": None, "matched": False}
+            if not _holds(path, after):
+                raise refuse_overwrite()
             broken = sorted(n for n in protected if n and (d.unit_scores.get(n) or 0) < 100)
             if broken:
                 undo()
@@ -1695,13 +1714,19 @@ class ForkEngine:
                 return {"text": f"❌ REJECTED and undone: your change breaks matched function(s) {', '.join(broken[:8])}. "
                                 "Check you replaced the right definition (overloads?) and didn't change shared code.",
                         "score": None, "matched": False}
-            if linked and d.matched and not (ok := self._verify(proj, fp))[0]:
-                undo()
-                if quiet is None:
-                    self.net._record(fn, agent, None, code, 0, compiled=True)
-                return {"text": f"❌ REJECTED and undone: {unit.source} is linked into the game, and with your change "
-                                f"the game no longer builds byte for byte:\n{_tail(ok[1])}", "score": None,
-                        "matched": False}
+            if linked and d.matched:
+                verified, verify_log = self._verify(proj, fp)
+                if not _holds(path, after):
+                    raise refuse_overwrite()
+                if not verified:
+                    undo()
+                    if quiet is None:
+                        self.net._record(fn, agent, None, code, 0, compiled=True)
+                    return {"text": f"❌ REJECTED and undone: {unit.source} is linked into the game, and with your change "
+                                    f"the game no longer builds byte for byte:\n{_tail(verify_log)}", "score": None,
+                            "matched": False}
+            if not _holds(path, after):
+                raise refuse_overwrite()
             self.net.keep_diff(agent.id, fn["id"], d.rows, legend=OBJDIFF_LEGEND)
             pct = d.match_percent if d.match_percent is not None else 0.0
             score = max(1, len(d.literals)) if d.literals else scaled(pct, fn["n_insns"])
@@ -2031,6 +2056,15 @@ class ForkEngine:
                 self._units_locked(proj, [u.name for u in units]):
             existed, text, updated = self._edited(p, rel, old, new)
             bases = {u.name: self._baseline(proj, fp, u, text) for u in units}
+
+            def refuse_overwrite() -> NetworkError:
+                error = _overwritten(p, rel, "your edit")
+                for each in units:
+                    self._build_unit(proj, fp, each)
+                return error
+
+            if not _reads(p, text, existed):
+                raise refuse_overwrite()
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(updated, encoding="utf-8")
 
@@ -2046,6 +2080,8 @@ class ForkEngine:
             after: dict[str, dict | None] = {}
             for u in units:
                 ok, log = self._build_unit(proj, fp, u)
+                if not _holds(p, updated):
+                    raise refuse_overwrite()
                 if not ok:
                     if bases[u.name][1]:
                         undo()
@@ -2055,8 +2091,12 @@ class ForkEngine:
                 try:
                     after[u.name] = fp.diff(u, None).unit_scores
                 except (ObjdiffError, ForkError) as e:
+                    if not _holds(p, updated):
+                        raise refuse_overwrite()
                     undo()
                     return f"❌ objdiff couldn't measure {rel} after your edit, so it was undone: {e}"
+            if not _holds(p, updated):
+                raise refuse_overwrite()
             lost = []
             for u in units:
                 before = bases[u.name][0] if bases[u.name][0] is not None else self._last_scores(proj, u)
@@ -2065,10 +2105,16 @@ class ForkEngine:
             if lost:
                 undo()
                 return f"❌ REJECTED and undone: the edit breaks {len(lost)} matched function(s): {', '.join(sorted(lost)[:10])}"
-            if linked and not (ok := self._verify(proj, fp))[0]:
-                undo()
-                return (f"❌ REJECTED and undone: {rel} is linked into the game, and with your edit the game no longer "
-                        f"builds byte for byte:\n{_tail(ok[1])}")
+            if linked:
+                verified, verify_log = self._verify(proj, fp)
+                if not _holds(p, updated):
+                    raise refuse_overwrite()
+                if not verified:
+                    undo()
+                    return (f"❌ REJECTED and undone: {rel} is linked into the game, and with your edit the game no longer "
+                            f"builds byte for byte:\n{_tail(verify_log)}")
+            if not _holds(p, updated):
+                raise refuse_overwrite()
             for u in units:
                 if after[u.name] is not None:
                     self._keep_scores(proj, u, updated, after[u.name])
@@ -2093,6 +2139,14 @@ class ForkEngine:
             broken_before = fp.failed_units(failed_before)
             protected = {(r["unit"], self._meta(r).get("symbol")) for r in self.net.store.all(
                 "SELECT unit, meta FROM functions WHERE project_id=? AND status='matched'", proj["id"])}
+
+            def refuse_overwrite() -> NetworkError:
+                error = _overwritten(p, rel, "your edit")
+                self._build_all(proj, fp)
+                return error
+
+            if not _reads(p, text, existed):
+                raise refuse_overwrite()
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(updated, encoding="utf-8")
 
@@ -2105,12 +2159,17 @@ class ForkEngine:
 
             failed_after: list[str] = []
             _, log = self._build_all(proj, fp, failed=failed_after)
+            if not _holds(p, updated):
+                raise refuse_overwrite()
             broken_after = fp.failed_units(failed_after)
             newly = sorted(broken_after - broken_before)
-            if not newly and game_ok and not (ok := fp.verify())[0]:
+            verified = fp.verify() if not newly and game_ok else (True, "")
+            if not _holds(p, updated):
+                raise refuse_overwrite()
+            if not verified[0]:
                 undo()
                 return (f"❌ after your edit the game no longer builds byte for byte from its linked files, so it was "
-                        f"undone:\n{_tail(ok[1])}")
+                        f"undone:\n{_tail(verified[1])}")
             if newly:
                 undo()
                 return (f"❌ after your edit {len(newly)} file(s) no longer compile ({', '.join(newly[:5])}), so it was "
@@ -2118,8 +2177,12 @@ class ForkEngine:
             try:
                 rep = fp.report()
             except (ObjdiffError, ForkError) as e:
+                if not _holds(p, updated):
+                    raise refuse_overwrite()
                 undo()
                 return f"❌ the project couldn't be measured after your edit, so it was undone: {e}"
+            if not _holds(p, updated):
+                raise refuse_overwrite()
             lost = protected - _matched_in(rep, broken_after)
             if lost:  # was each of them really matched before the edit? (the database can be behind the tree)
                 undo()
@@ -2131,9 +2194,13 @@ class ForkEngine:
                 self.sync(slug, log=lambda *_: None, rep=rep_before, broken=broken_before)
                 if truly:
                     return f"❌ REJECTED and undone: the edit breaks {len(truly)} matched function(s): {', '.join(truly[:10])}"
+                if not _reads(p, text, existed):
+                    raise refuse_overwrite()
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(updated, encoding="utf-8")
                 self._build_all(proj, fp)
+                if not _holds(p, updated):
+                    raise refuse_overwrite()
             self._scores = {k: v for k, v in self._scores.items() if k[0] != proj["id"]}
             self._commit(proj, fp, rel, f"{message.strip()}\n\nEdited by {agent.name} with Function_2_C_Decompiler.")
             with self.net.store.tx() as db:
