@@ -13,6 +13,16 @@ Every change to this fork gets its own version and its own entry here, newest fi
 Versions continue upstream's 0.10.x line as plain increments: `updates.version_key` compares only the first three
 numbers, so a suffix such as `-fork.1` would be ignored.
 
+## [0.12.21] - 2026-12-30
+
+**Fix, Test.** Exporting a ROM now moves stale splat data boundaries past functions extended by delay-slot recovery, so matched C objects no longer collide with data in the generated link.
+
+- **The problem.** Import can rescue a trailing branch delay slot for the last function before a data block (`rom/split.py:_complete_delay_slot`) without updating the boundaries splat recorded in `splat.yaml`. Once that function is matched in C and exported, its object is longer than splat's code chunk and `ld` fails with "cannot move location counter backwards". Also, named symbols strictly inside a function were written to `symbol_addrs.txt`, where splat could emit an inner label that hid the symbol from the linker once the function exported as C. Finally, rewriting `target_path` assumed a literal `target_path:` line already existed.
+- **The fix.** `rom/export.py` adds a `_SpanIndex` lookup and `_align_splat_boundaries`: before running splat split on export, it reads the copied `splat.yaml` and advances non-code boundaries past overlapping project function ROM spans (top-level segments after code and code subsegments strictly, non-code subsegments after code inclusively), shifts dict `vram` by the same delta, refuses extensions that would cross an explicit `bss`/`sbss` VRAM start, drops boundaries that reach the next limit or the image end, and writes the YAML back only when something changed. Matching by ROM offset keeps overlays that share VRAM correct. `_symbol_lines` now omits named symbols strictly inside a function's VRAM range, and `_target_path_yaml` falls back to loading the YAML and setting `options.target_path` when there is no line to rewrite.
+- **Tests:** `maintenance/tests/test_maint_export_boundaries.py` (10 cases) covers list and dict top-level boundaries, overlays sharing VRAM, dict VRAM shifts, the `.bss` VRAM cap, dropping boundaries at the next boundary and image end, strict code-subsegment vs inclusive non-code-subsegment advancement, subsegment dropping and VRAM shifts, overlapping spans and exact-boundary no-ops, symbol filtering at function boundaries and zero-sized functions, and the `target_path` fallback.
+- Verified: new tests pass; compileall clean; full suite: 872 passed, 171 skipped, 0 failed; `bump_version.py --check` ok.
+- Nothing for users to do; existing imported projects get corrected on their next export.
+
 ## [0.12.20] - 2026-12-30
 
 **Fix, Test.** A batch of ROM functions judged together no longer saves every function in each one's source, and exports trim old multi-function matches safely.

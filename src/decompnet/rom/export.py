@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 import yaml
@@ -71,15 +72,211 @@ def _first_address(path: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
+_CODE_SUBSEGMENTS = frozenset({"c", "cpp", "asm", "asmtu", "hasm", "textbin"})
+
+
+class _SpanIndex:
+    """Half-open integer spans with a sorted start list and prefix-maximum ends for overlap lookup."""
+
+    def __init__(self, spans):
+        ordered = sorted((lo, hi) for lo, hi in spans if hi > lo)
+        self.starts = [lo for lo, _ in ordered]
+        reach = []
+        far = -1
+        for _, hi in ordered:
+            far = max(far, hi)
+            reach.append(far)
+        self.reach = reach
+
+    def shift(self, offset: int, *, include_start: bool) -> int:
+        """Return `offset`, or the first point past the span(s) overlapping it."""
+        if not self.starts:
+            return offset
+        probe = bisect_right if include_start else bisect_left
+        while True:
+            i = probe(self.starts, offset) - 1
+            if i < 0 or self.reach[i] <= offset:
+                return offset
+            offset = self.reach[i]
+
+    def inside(self, offset: int) -> bool:
+        """Whether `offset` lies strictly after a span's start and before its end."""
+        return self.shift(offset, include_start=False) != offset
+
+
+def _offset_of(entry) -> int | None:
+    """Explicit integer ROM offset of a splat segment or subsegment, otherwise None."""
+    if isinstance(entry, list):
+        raw = entry[0] if entry else None
+    elif isinstance(entry, dict):
+        raw = entry.get("start")
+    else:
+        raw = None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    return None
+
+
+def _kind_of(entry) -> str | None:
+    """Type name of a splat segment or subsegment, or None when it has no type."""
+    if isinstance(entry, list):
+        return str(entry[1]) if len(entry) > 1 else None
+    if isinstance(entry, dict) and "type" in entry:
+        return str(entry["type"])
+    return None
+
+
+def _moved_entry(entry, new_offset: int):
+    """Copy `entry` with its start moved to `new_offset`; dict VRAM moves by the same delta."""
+    if isinstance(entry, list):
+        return [new_offset, *entry[1:]]
+    copy = dict(entry)
+    before = _offset_of(entry)
+    copy["start"] = new_offset
+    vram = copy.get("vram")
+    if before is not None and isinstance(vram, int) and not isinstance(vram, bool):
+        copy["vram"] = vram + new_offset - before
+    return copy
+
+
+def _next_offset(entries, fallback: int | None) -> int | None:
+    for entry in entries:
+        offset = _offset_of(entry)
+        if offset is not None:
+            return offset
+    return fallback
+
+
+def _room_before_bss(code_seg: dict, new_end: int) -> bool:
+    """Whether a code segment can reach ROM end `new_end` without passing an explicit bss/sbss VRAM start."""
+    start = _offset_of(code_seg)
+    vram = code_seg.get("vram")
+    if start is None or not isinstance(vram, int) or isinstance(vram, bool):
+        return True
+    end_vram = vram + (new_end - start)
+    for sub in code_seg.get("subsegments") or ():
+        if isinstance(sub, dict) and sub.get("type") in ("bss", "sbss"):
+            bss_vram = sub.get("vram")
+            if (isinstance(bss_vram, int) and not isinstance(bss_vram, bool)
+                    and end_vram > bss_vram):
+                return False
+    return True
+
+
+def _align_splat_boundaries(config: dict, spans: list[tuple[int, int]], image_size: int | None = None) -> bool:
+    """Move splat's non-code boundaries past project functions that cross them, in place.
+
+    Delay-slot recovery at import can extend a function beyond the boundary splat recorded in its config. When that
+    function is matched in C its object overlaps the next data chunk. ROM offsets (not VRAM) identify the function
+    even in overlays. Returns True when the config changed.
+    """
+    segment_list = config.get("segments")
+    if not isinstance(segment_list, list):
+        return False
+    lookup = _SpanIndex(spans)
+    if not lookup.starts:
+        return False
+
+    changed = False
+    retained = []
+    active_code: dict | None = None
+    for pos, segment in enumerate(segment_list):
+        offset = _offset_of(segment)
+        kind = _kind_of(segment)
+        if kind == "code":
+            retained.append(segment)
+            active_code = segment if isinstance(segment, dict) else None
+            continue
+        if active_code is not None and offset is not None and kind is not None and kind != "header":
+            target = lookup.shift(offset, include_start=False)
+            if target != offset and _room_before_bss(active_code, target):
+                changed = True
+                limit = _next_offset(segment_list[pos + 1:], image_size)
+                if limit is not None and target >= limit:
+                    continue
+                segment = _moved_entry(segment, target)
+        retained.append(segment)
+        if kind is not None:
+            active_code = None
+    if changed:
+        config["segments"] = retained
+
+    for pos, segment in enumerate(retained):
+        if not isinstance(segment, dict) or segment.get("type") != "code":
+            continue
+        subs = segment.get("subsegments")
+        if not isinstance(subs, list) or not subs:
+            continue
+        segment_end = _next_offset(retained[pos + 1:], image_size)
+        rewritten = []
+        after_code = False
+        subs_changed = False
+        for i, sub in enumerate(subs):
+            offset = _offset_of(sub)
+            kind = _kind_of(sub)
+            if offset is None or kind is None:
+                rewritten.append(sub)
+                continue
+            if kind in _CODE_SUBSEGMENTS:
+                target = (lookup.shift(offset, include_start=False)
+                          if after_code else offset)
+                if target != offset:
+                    subs_changed = True
+                    limit = _next_offset(subs[i + 1:], segment_end)
+                    if limit is not None and target >= limit:
+                        continue
+                    sub = _moved_entry(sub, target)
+                rewritten.append(sub)
+                after_code = True
+                continue
+            if after_code:
+                target = lookup.shift(offset, include_start=True)
+                if target != offset:
+                    subs_changed = True
+                    limit = _next_offset(subs[i + 1:], segment_end)
+                    if limit is not None and target >= limit:
+                        continue
+                    sub = _moved_entry(sub, target)
+            rewritten.append(sub)
+            after_code = False
+        if subs_changed:
+            segment["subsegments"] = rewritten
+            changed = True
+
+    return changed
+
+
+def _target_path_yaml(text: str, base: str) -> str:
+    """Set `options.target_path` in splat YAML text, parsing and re-dumping when no line matches."""
+    rewritten, matches = re.subn(r"(^\s*target_path:\s*).*$", rf"\g<1>{base}", text, count=1, flags=re.M)
+    if matches:
+        return rewritten
+    document = yaml.safe_load(text)
+    if not isinstance(document, dict):
+        document = {}
+    options = document.get("options")
+    if not isinstance(options, dict):
+        options = {}
+        document["options"] = options
+    options["target_path"] = base
+    return yaml.safe_dump(document, sort_keys=False, default_flow_style=False)
+
+
 def _symbol_lines(net, proj) -> list[str]:
-    """symbol_addrs.txt entries for every function and every named symbol, so splat writes the project's names."""
+    """symbol_addrs.txt entries for every function and every named symbol, so splat writes the project's names.
+
+    Named symbols strictly inside a function are skipped: splat would otherwise inject an inner label there that
+    hides the symbol from the linker once the function exports as C."""
     syms = net.symbols(proj["id"])
-    funcs = {r["vram"]: r for r in net.store.all("SELECT name, vram, size FROM functions WHERE project_id=?", proj["id"])}
+    rows = net.store.all("SELECT name, vram, size FROM functions WHERE project_id=?", proj["id"])
+    funcs = {r["vram"]: r for r in rows}
+    function_spans = _SpanIndex(
+        (r["vram"], r["vram"] + r["size"]) for r in rows if r["vram"] is not None and r["size"])
     lines = []
     for vram, r in sorted(funcs.items()):
         lines.append(f"{r['name']} = 0x{vram:08X}; // type:func")
     for s in sorted(syms.by_name.values(), key=lambda s: s.address):
-        if s.address in funcs or AUTO_NAME.match(s.name):
+        if s.address in funcs or AUTO_NAME.match(s.name) or function_spans.inside(s.address):
             continue
         lines.append(f"{s.name} = 0x{s.address:08X};")
     return lines
@@ -127,6 +324,15 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
     # 1. splat again, with the project's names
     log("writing the assembly with the project's names (splat)")
     shutil.copyfile(configs[0], out / "splat.yaml")
+    rom_spans = [
+        (int(r["rom_offset"]), int(r["rom_offset"]) + int(r["size"]))
+        for r in net.store.all("SELECT rom_offset, size FROM functions WHERE project_id=?", proj["id"])
+        if r["rom_offset"] is not None and r["size"]
+    ]
+    splat_cfg = yaml.safe_load((out / "splat.yaml").read_text(encoding="utf-8"))
+    if isinstance(splat_cfg, dict) and _align_splat_boundaries(splat_cfg, rom_spans, image_size=len(image)):
+        (out / "splat.yaml").write_text(yaml.safe_dump(splat_cfg, sort_keys=False, default_flow_style=None),
+                                        encoding="utf-8")
     shutil.copyfile(work / image_name, out / image_name)
     for extra in ("reloc_addrs.txt",):
         if (work / extra).exists():
@@ -279,8 +485,7 @@ def export_rom(net, slug: str, out: Path, log=print) -> dict:
     base = f"baserom{ext}"
     (out / image_name).rename(out / base)
     yml = out / "splat.yaml"
-    yml.write_text(re.sub(r"(^\s*target_path:\s*).*$", rf"\g<1>{base}", yml.read_text(encoding="utf-8"), count=1, flags=re.M),
-                   encoding="utf-8")
+    yml.write_text(_target_path_yaml(yml.read_text(encoding="utf-8"), base), encoding="utf-8")
     build = {
         "title": proj["name"], "platform": platform, "image": base, "output": f"build/game{ext}",
         "sha1": hashlib.sha1(image).hexdigest(), "compiler": cfg["compiler"], "gp": cfg.get("gp") or 0,
